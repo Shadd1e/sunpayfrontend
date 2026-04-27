@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "SunPay",
+    "slug": "sunpay",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#070709"
+    },
+    "scheme": "sunpay",
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-camera",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#F5A623"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow SunPay to save QR codes to your camera roll.",
+          "savePhotosPermission": "Allow SunPay to save QR codes to your camera roll."
+        }
+      ]
+    ],
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#070709"
+      },
+      "package": "com.sunjade.sunpay"
+    },
+    "ios": {
+      "supportsTablet": false
+    }
+  }
+}
