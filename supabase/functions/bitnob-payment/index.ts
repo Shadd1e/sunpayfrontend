@@ -4,7 +4,9 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 const SUPABASE_URL      = Deno.env.get('SUPABASE_URL') ?? '';
 const SERVICE_ROLE_KEY  = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const BITNOB_API_KEY    = Deno.env.get('BITNOB_API_KEY') ?? '';
-const BITNOB_BASE_URL   = 'https://sandboxapi.bitnob.co'; // use https://api.bitnob.co in production
+const BITNOB_BASE_URL   = Deno.env.get('BITNOB_ENV') === 'live'
+  ? 'https://api.bitnob.co'
+  : 'https://sandboxapi.bitnob.co';
 
 // Approximate exchange rates (SunCoin = ₦1)
 // Crypto amounts are calculated from NGN equivalent

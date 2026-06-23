@@ -58,8 +58,11 @@ export default function SettingsScreen() {
         promptMessage: 'Confirm to enable biometric login',
       });
       if (result.success) {
+        // Store a placeholder so the toggle reflects "on" immediately.
+        // On next successful password login, login.tsx overwrites this with real credentials.
+        await SecureStore.setItemAsync(BIOMETRIC_KEY, 'pending');
         setBiometricEnabled(true);
-        Alert.alert('Enabled', 'Next time you sign in with your password, biometric login will be saved automatically.');
+        Alert.alert('Biometric Enabled', 'Biometric login will activate fully after your next password sign-in.');
       }
     }
   }
@@ -106,7 +109,7 @@ export default function SettingsScreen() {
         contentContainerStyle={s.scroll}
       >
         {/* Theme Toggle */}
-        <View style={[s.themeRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <View style={[s.themeRow, { backgroundColor: colors.card }]}>
           <View style={[s.menuIcon, { backgroundColor: colors.bg3 }]}>
             <Icon name={isDark ? 'moon' : 'sun'} size={16} color={Colors.gold} />
           </View>
@@ -126,7 +129,7 @@ export default function SettingsScreen() {
           {MENU.map(m => (
             <TouchableOpacity
               key={m.label}
-              style={[s.menuItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+              style={[s.menuItem, { backgroundColor: colors.card }]}
               onPress={() => router.push(m.route as any)}
               activeOpacity={0.8}
             >
@@ -140,7 +143,7 @@ export default function SettingsScreen() {
 
           {/* Daily Spending Limit */}
           <TouchableOpacity
-            style={[s.menuItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+            style={[s.menuItem, { backgroundColor: colors.card }]}
             onPress={() => { setLimitInput(dailyLimit ? String(dailyLimit) : ''); setLimitModal(true); }}
             activeOpacity={0.8}
           >
@@ -157,7 +160,7 @@ export default function SettingsScreen() {
           </TouchableOpacity>
 
           {/* Biometric */}
-          <View style={[s.menuItem, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={[s.menuItem, { backgroundColor: colors.card }]}>
             <View style={[s.menuIcon, { backgroundColor: colors.bg3 }]}>
               <Icon name="lock" size={16} color={Colors.gold} />
             </View>
@@ -170,27 +173,9 @@ export default function SettingsScreen() {
             />
           </View>
 
-          {/* Login PIN */}
-          <TouchableOpacity
-            style={[s.menuItem, { backgroundColor: colors.card, borderColor: colors.border }]}
-            onPress={() => router.push({ pathname: '/set-pin', params: { mode: 'login' } } as any)}
-            activeOpacity={0.8}
-          >
-            <View style={[s.menuIcon, { backgroundColor: colors.bg3 }]}>
-              <Icon name="lock" size={16} color={Colors.gold} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[s.menuLabel, { color: colors.text }]}>Login PIN</Text>
-              <Text style={[s.menuSub, { color: colors.text3 }]}>
-                {hasTxPin ? 'PIN set' : 'Not configured'}
-              </Text>
-            </View>
-            <Icon name="chevron-right" size={16} color={colors.text3} />
-          </TouchableOpacity>
-
           {/* Transaction PIN */}
           <TouchableOpacity
-            style={[s.menuItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+            style={[s.menuItem, { backgroundColor: colors.card }]}
             onPress={() => router.push({ pathname: '/set-pin', params: { mode: 'tx' } } as any)}
             activeOpacity={0.8}
           >
@@ -239,7 +224,7 @@ export default function SettingsScreen() {
         {/* Sign Out — at bottom */}
         <View style={s.signOutWrap}>
           <TouchableOpacity
-            style={[s.menuItem, { backgroundColor: colors.card, borderColor: Colors.red + '30', opacity: signingOut ? 0.6 : 1 }]}
+            style={[s.menuItem, { backgroundColor: colors.card, opacity: signingOut ? 0.6 : 1 }]}
             onPress={handleSignOut}
             activeOpacity={0.8}
             disabled={signingOut}
@@ -265,7 +250,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   backBtn: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: Fonts.lexend.extraBold, fontSize: 17 },
   scroll: { paddingHorizontal: 20, paddingBottom: 40 },
-  themeRow: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, borderWidth: 1, marginBottom: 7 },
+  themeRow: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, marginBottom: 7 },
   menuList: { gap: 7, marginBottom: 0 },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, borderWidth: 1 },
   menuIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },

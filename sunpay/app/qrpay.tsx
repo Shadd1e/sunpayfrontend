@@ -116,8 +116,8 @@ function RatingModal({
       <View style={r.overlay}>
         <View style={r.sheet}>
           <View style={r.handle} />
-          <Text style={r.title}>Rate this merchant</Text>
-          <Text style={r.sub}>How was your experience?</Text>
+          <Text style={r.title}>Rate your experience</Text>
+          <Text style={r.sub}>How was your visit to this Sun Jade location?</Text>
           <View style={r.starsRow}>
             {[1,2,3,4,5].map(s => (
               <TouchableOpacity key={s} onPress={() => setStars(s)} activeOpacity={0.7}>
@@ -219,7 +219,7 @@ function CryptoPaySheet({
     badge: { fontFamily: Fonts.lexend.bold, fontSize: 10, color: Colors.gold, textAlign: 'right', marginBottom: 16 },
     currencyBtn: {
       flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-      padding: 15, borderRadius: Radius.lg, borderWidth: 1, borderColor: colors.border,
+      padding: 15, borderRadius: Radius.lg,
       backgroundColor: colors.bg3, marginBottom: 10,
     },
     currencyLabel: { fontFamily: Fonts.lexend.bold, fontSize: 13, color: colors.text },
@@ -229,7 +229,7 @@ function CryptoPaySheet({
     infoValue: { fontFamily: Fonts.lexend.bold, fontSize: 12, color: colors.text },
     addressBox: {
       backgroundColor: colors.bg3, borderRadius: Radius.lg, padding: 14,
-      borderWidth: 1, borderColor: colors.border, marginBottom: 16,
+      marginBottom: 16,
     },
     addressText: { fontFamily: Fonts.lexend.regular, fontSize: 11, color: colors.text, letterSpacing: 0.3 },
     copyBtn: {
@@ -486,7 +486,7 @@ export default function QRPayScreen() {
             </View>
           )}
           <Text style={[s.scanHint, { color: colors.text2 }]}>
-            Point your camera at a SunPay merchant QR code to pay instantly
+            Point your camera at a Sun Jade outlet QR code to pay instantly
           </Text>
         </View>
       ) : (
@@ -501,7 +501,7 @@ export default function QRPayScreen() {
           <Text style={[s.qrName, { color: colors.text }]}>{profileName}</Text>
           <Text style={[s.qrId, { color: colors.text2 }]}>SUNPAY · {myId}</Text>
           <Text style={[s.qrHint, { color: colors.text2 }]}>
-            Show this to a merchant or friend to receive SunCoins instantly
+            Show this to a Sun Jade outlet or friend to receive SunCoins instantly
           </Text>
         </View>
       )}

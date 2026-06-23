@@ -12,10 +12,18 @@ export default function SupportScreen() {
   const s = styles(colors);
 
   const ITEMS: SupportItem[] = [
-    { icon: 'phone',  title: 'Call Support',      desc: '+234 800 SUN JADE',   action: () => Linking.openURL('tel:+2348007865233') },
-    { icon: 'edit',   title: 'Send a Message',    desc: 'support@sunpay.ng',   action: () => Linking.openURL('mailto:support@sunpay.ng') },
-    { icon: 'globe',  title: 'Visit Help Centre', desc: 'sunpay.ng/help',      action: () => Linking.openURL('https://sunpay.ng/help') },
-    { icon: 'share',  title: 'WhatsApp Support',  desc: 'Chat with our team',  action: () => Linking.openURL('https://wa.me/2348007865233') },
+    {
+      icon: 'edit',
+      title: 'Send a Message',
+      desc: 'support@sunpaynigeria.online',
+      action: () => Linking.openURL('mailto:support@sunpaynigeria.online'),
+    },
+    {
+      icon: 'globe',
+      title: 'Visit Help Centre',
+      desc: 'sunpaynigeria.online/help',
+      action: () => Linking.openURL('https://sunpaynigeria.online/help'),
+    },
   ];
 
   const FAQS = [
@@ -28,7 +36,7 @@ export default function SupportScreen() {
   return (
     <View style={s.root}>
       <View style={s.header}>
-        <TouchableOpacity style={s.backBtn} onPress={() => router.canGoBack() ? router.back() : router.replace("/(auth)")} activeOpacity={0.7}>
+        <TouchableOpacity style={s.backBtn} onPress={() => router.canGoBack() ? router.back() : router.replace('/(auth)')} activeOpacity={0.7}>
           <Icon name="chevron-left" size={20} color={colors.text} strokeWidth={2} />
         </TouchableOpacity>
         <Text style={s.title}>Support</Text>
@@ -40,7 +48,7 @@ export default function SupportScreen() {
         {ITEMS.map(item => (
           <TouchableOpacity
             key={item.title}
-            style={[s.row, { backgroundColor: colors.card, borderColor: colors.border }]}
+            style={[s.row, { backgroundColor: colors.card }]}
             onPress={item.action}
             activeOpacity={0.8}
           >
@@ -57,7 +65,7 @@ export default function SupportScreen() {
 
         <Text style={[s.sectionLabel, { color: colors.text, marginTop: 28 }]}>FAQs</Text>
         {FAQS.map((faq, i) => (
-          <View key={i} style={[s.faqItem, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View key={i} style={[s.faqItem, { backgroundColor: colors.card }]}>
             <Text style={[s.faqQ, { color: colors.text }]}>{faq.q}</Text>
             <Text style={[s.faqA, { color: colors.text2 }]}>{faq.a}</Text>
           </View>
@@ -74,12 +82,12 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   title: { fontFamily: Fonts.lexend.extraBold, fontSize: 17, color: colors.text },
   scroll: { paddingHorizontal: 20, paddingBottom: 40 },
   sectionLabel: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, marginBottom: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, borderWidth: 1, marginBottom: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, marginBottom: 8 },
   iconWrap: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1 },
   rowTitle: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
   rowDesc: { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 2 },
-  faqItem: { padding: 16, borderRadius: Radius.lg, borderWidth: 1, marginBottom: 8 },
+  faqItem: { padding: 16, borderRadius: Radius.lg, marginBottom: 8 },
   faqQ: { fontFamily: Fonts.lexend.bold, fontSize: 13, marginBottom: 8 },
   faqA: { fontFamily: Fonts.lexend.regular, fontSize: 12, lineHeight: 18 },
 });

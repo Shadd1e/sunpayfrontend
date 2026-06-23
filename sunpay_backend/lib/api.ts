@@ -60,18 +60,18 @@ async function callFunction(
 // ═══════════════════════════════════════════════════════
 
 export const auth = {
-  /** Sign up with phone + password */
-  async signUp(phone: string, password: string, fullName: string) {
+  /** Sign up with email + password; phone is stored in profile metadata */
+  async signUp(email: string, password: string, fullName: string, phone: string) {
     return supabase.auth.signUp({
-      phone,
+      email,
       password,
       options: { data: { full_name: fullName, phone } },
     });
   },
 
-  /** Sign in with phone + password */
-  async signIn(phone: string, password: string) {
-    return supabase.auth.signInWithPassword({ phone, password });
+  /** Sign in with email + password */
+  async signIn(email: string, password: string) {
+    return supabase.auth.signInWithPassword({ email, password });
   },
 
   /** Sign out */
@@ -102,10 +102,13 @@ export const profile = {
   },
 
   /** Update own profile */
-  async update(fields: { full_name?: string; email?: string }) {
+  async update(updates: { full_name?: string; phone?: string; avatar_url?: string }) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
-    return supabase.from('profiles').update(fields).eq('id', user.id);
+    return supabase
+      .from('profiles')
+      .update(updates)
+      .eq('id', user.id);
   },
 };
 
@@ -114,27 +117,14 @@ export const profile = {
 // ═══════════════════════════════════════════════════════
 
 export const wallet = {
-  /** Get own wallet balance */
   async get() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
     return supabase
       .from('wallets')
-      .select('balance, updated_at')
+      .select('*')
       .eq('user_id', user.id)
       .single();
-  },
-
-  /** Subscribe to real-time balance updates */
-  subscribe(userId: string, callback: (balance: number) => void) {
-    return supabase
-      .channel(`wallet:${userId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'wallets', filter: `user_id=eq.${userId}` },
-        (payload) => callback(payload.new.balance as number)
-      )
-      .subscribe();
   },
 };
 
@@ -143,8 +133,7 @@ export const wallet = {
 // ═══════════════════════════════════════════════════════
 
 export const transactions = {
-  /** Get paginated transaction history */
-  async list(page = 0, limit = 20) {
+  async list(limit = 20, offset = 0) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
     return supabase
@@ -152,165 +141,165 @@ export const transactions = {
       .select('*')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
-      .range(page * limit, (page + 1) * limit - 1);
+      .range(offset, offset + limit - 1);
+  },
+};
+
+// ═══════════════════════════════════════════════════════
+// REFERRAL
+// ═══════════════════════════════════════════════════════
+
+export const referral = {
+  async getMyCode(): Promise<string | null> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return null;
+    const { data } = await supabase
+      .from('profiles')
+      .select('referral_code')
+      .eq('id', user.id)
+      .single();
+    return data?.referral_code ?? null;
+  },
+};
+
+// ═══════════════════════════════════════════════════════
+// MERCHANT
+// ═══════════════════════════════════════════════════════
+
+export const merchant = {
+  async createApplication(payload: {
+    business_name: string;
+    cac_number: string;
+    phone: string;
+    cac_doc_url?: string;
+  }) {
+    return callFunction('merchant-lead', { body: payload });
   },
 
-  /** Subscribe to real-time new transactions */
-  subscribe(userId: string, callback: (tx: any) => void) {
+  async uploadCACDoc(uri: string, filename: string): Promise<string> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not authenticated');
+
+    const ext  = filename.split('.').pop() ?? 'jpg';
+    const path = `${user.id}/${Date.now()}.${ext}`;
+
+    const res  = await fetch(uri);
+    const blob = await res.blob();
+
+    const { error } = await supabase.storage
+      .from('cac-docs')
+      .upload(path, blob, { contentType: blob.type || 'image/jpeg', upsert: true });
+
+    if (error) throw error;
+
+    const { data } = supabase.storage.from('cac-docs').getPublicUrl(path);
+    return data.publicUrl;
+  },
+
+  async getStatus() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return null;
     return supabase
-      .channel(`transactions:${userId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'transactions', filter: `user_id=eq.${userId}` },
-        (payload) => callback(payload.new)
-      )
-      .subscribe();
-  },
-};
-
-// ═══════════════════════════════════════════════════════
-// TRANSFER
-// ═══════════════════════════════════════════════════════
-
-export const transfer = {
-  /** Look up a user by SunPay ID before sending */
-  async lookup(sunpayId: string) {
-    return callFunction('lookup-user', {
-      method: 'GET',
-      params: { id: sunpayId },
-    });
+      .from('merchant_applications')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
   },
 
-  /** Send SunCoins to another user */
-  async send(recipientSunpayId: string, amount: number, note?: string) {
-    return callFunction('transfer', {
-      body: { recipient_sunpay_id: recipientSunpayId, amount, note },
-    });
-  },
-};
-
-// ═══════════════════════════════════════════════════════
-// TOP UP — Flutterwave
-// ═══════════════════════════════════════════════════════
-
-export const topup = {
-  /**
-   * Generate a Flutterwave payment link.
-   * The tx_ref embeds the userId so the webhook knows who to credit.
-   * Open this URL in a WebView or browser.
-   */
-  async getPaymentLink(userId: string, amount: number, email: string, phone: string, name: string) {
-    const txRef = `SUNPAY-${userId}-${Date.now()}`;
-    const FLW_PUBLIC_KEY = 'YOUR_FLW_PUBLIC_KEY'; // move to env
-
-    const payload = {
-      tx_ref:          txRef,
-      amount:          amount.toString(),
-      currency:        'NGN',
-      redirect_url:    'sunpay://topup-complete', // deep link back to app
-      customer: { email, phone_number: phone, name },
-      customizations: {
-        title:       'SunPay Top Up',
-        description: `Add ${amount} SunCoins to your wallet`,
-        logo:        'https://yourdomain.com/logo.png',
-      },
-      meta: { user_id: userId },
-    };
-
-    const res = await fetch('https://api.flutterwave.com/v3/payments', {
-      method:  'POST',
-      headers: {
-        Authorization:  `Bearer ${FLW_PUBLIC_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const json = await res.json();
-    return { link: json.data?.link as string, txRef };
-  },
-};
-
-// ═══════════════════════════════════════════════════════
-// NFC TAP
-// ═══════════════════════════════════════════════════════
-
-export const nfc = {
-  /** Initiate a car wash tap — spend SunCoins, push seconds to machine */
-  async tap(coins: number) {
-    return callFunction('nfc-tap', { body: { coins } });
-  },
-
-  /** Get linked card info */
-  async getCard() {
+  async getProfile() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
     return supabase
-      .from('nfc_cards')
-      .select('card_no, is_frozen, linked_at')
+      .from('merchant_profiles')
+      .select('*')
       .eq('user_id', user.id)
       .single();
   },
 
-  /** Freeze or unfreeze card */
-  async setFrozen(frozen: boolean) {
+  async getQRCodes() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
     return supabase
-      .from('nfc_cards')
-      .update({ is_frozen: frozen })
-      .eq('user_id', user.id);
+      .from('merchant_qr_codes')
+      .select('*')
+      .eq('merchant_id', user.id)
+      .order('created_at', { ascending: false });
+  },
+
+  async createQRCode(label: string) {
+    return callFunction('merchant-qr-create', { body: { title, amount } });
+  },
+
+  async withdraw(amount: number, accountNumber: string, bankCode: string) {
+    return callFunction('merchant-withdraw', { body: { amount, account_number: accountNumber, bank_code: bankCode } });
   },
 };
 
 // ═══════════════════════════════════════════════════════
-// BILLS — VTPass
+// BILLS / VTPASS
 // ═══════════════════════════════════════════════════════
 
 export const bills = {
-  /** Buy airtime */
-  async buyAirtime(serviceId: string, phone: string, amount: number) {
-    return callFunction('vtpass-bill', {
-      body: { service_id: serviceId, phone, amount },
-    });
-  },
-
-  /** Pay electricity, cable, data */
-  async pay(serviceId: string, phone: string, amount: number, billersCode?: string, variationCode?: string) {
-    return callFunction('vtpass-bill', {
-      body: {
-        service_id:      serviceId,
-        phone,
-        amount,
-        billersCode,
-        variation_code:  variationCode,
-      },
-    });
+  async pay(payload: {
+    serviceID: string;
+    billersCode: string;
+    variation_code?: string;
+    amount: number;
+    phone: string;
+  }) {
+    return callFunction('vtpass-bill', { body: payload });
   },
 };
 
 // ═══════════════════════════════════════════════════════
-// MERCHANT LEAD
+// TOP-UP
 // ═══════════════════════════════════════════════════════
 
-export const merchant = {
-  /** Submit merchant interest form — no auth required */
-  async submitLead(data: {
-    name: string;
-    phone: string;
-    business_type: string;
-    monthly_volume: string;
-    feature: string;
-    state: string;
-  }) {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/merchant-lead`, {
-      method:  'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey':       SUPABASE_ANON,
-      },
-      body: JSON.stringify(data),
-    });
-    return res.json();
+export const topup = {
+  async initiate(amount: number, email: string) {
+    return callFunction('breet-topup', { body: { amount, email } });
+  },
+};
+
+// ═══════════════════════════════════════════════════════
+// TRANSFER (peer-to-peer)
+// ═══════════════════════════════════════════════════════
+
+export const transfer = {
+  async lookupUser(sunpayId: string) {
+    return callFunction('lookup-user', { body: { sunpay_id: sunpayId } });
+  },
+
+  async send(payload: { recipient_id: string; amount: number; note?: string }) {
+    return callFunction('transfer', { body: payload });
+  },
+};
+
+// ═══════════════════════════════════════════════════════
+// NOTIFICATIONS
+// ═══════════════════════════════════════════════════════
+
+export const notificationsApi = {
+  async list() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not authenticated');
+    return supabase
+      .from('notifications')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(50);
+  },
+
+  async markRead(id: string) {
+    return supabase.from('notifications').update({ read: true }).eq('id', id);
+  },
+
+  async markAllRead() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not authenticated');
+    return supabase.from('notifications').update({ read: true }).eq('user_id', user.id);
   },
 };

@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Vibration,
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import { useRouter } from 'expo-router';
 import { Colors, Fonts, Radius } from '../constants/theme';
 import { useTheme } from '../hooks/useTheme';
 import Icon from './Icon';
@@ -23,11 +24,13 @@ export default function TransactionPinModal({
   visible, onSuccess, onCancel,
 }: TransactionPinModalProps) {
   const { colors } = useTheme();
+  const router = useRouter();
   const [pin, setPin]         = useState('');
   const [error, setError]     = useState('');
   const [attempts, setAttempts] = useState(0);
   const [locked, setLocked]   = useState(false);
   const [lockSecs, setLockSecs] = useState(0);
+  const [noPinSet, setNoPinSet] = useState(false);
 
   const shakeAnim  = useRef(new Animated.Value(0)).current;
   const lockTimer  = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -37,6 +40,14 @@ export default function TransactionPinModal({
       setPin('');
       setError('');
       setAttempts(0);
+      setNoPinSet(false);
+    } else {
+      // Check whether a TX PIN exists when the modal opens
+      SecureStore.getItemAsync(TX_PIN_KEY).then(stored => {
+        setNoPinSet(!stored);
+      }).catch(() => {
+        setNoPinSet(true);
+      });
     }
   }, [visible]);
 
@@ -83,7 +94,8 @@ export default function TransactionPinModal({
   async function verify(entered: string) {
     const stored = await SecureStore.getItemAsync(TX_PIN_KEY);
     if (!stored) {
-      onSuccess();
+      // No PIN set — show in-modal message instead of calling onSuccess
+      setNoPinSet(true);
       return;
     }
     if (entered === stored) {
@@ -117,56 +129,82 @@ export default function TransactionPinModal({
               <Icon name="x" size={16} color={colors.text3} />
             </TouchableOpacity>
           </View>
-          <Text style={[s.subtitle, { color: colors.text3 }]}>
-            Verify with your 4-digit transaction PIN
-          </Text>
 
-          <Animated.View style={[s.dotsRow, { transform: [{ translateX: shakeAnim }] }]}>
-            {[0,1,2,3].map(i => (
-              <View
-                key={i}
-                style={[
-                  s.dot,
-                  pin.length > i && s.dotFilled,
-                  error && { borderColor: Colors.red },
-                ]}
-              />
-            ))}
-          </Animated.View>
-
-          {locked ? (
-            <Text style={[s.errorText, { color: Colors.red }]}>
-              Locked for {lockSecs}s
-            </Text>
-          ) : error ? (
-            <Text style={[s.errorText, { color: Colors.red }]}>{error}</Text>
-          ) : null}
-
-          <View style={s.numpad}>
-            {NUMPAD.map((key, idx) => (
+          {noPinSet ? (
+            // ── No PIN set: block the transaction and prompt user to set one ──
+            <View style={s.noPinWrap}>
+              <View style={[s.noPinIcon, { backgroundColor: Colors.gold + '18' }]}>
+                <Icon name="lock" size={28} color={Colors.gold} />
+              </View>
+              <Text style={[s.noPinTitle, { color: colors.text }]}>
+                You haven't set a Transaction PIN yet.
+              </Text>
+              <Text style={[s.noPinSub, { color: colors.text3 }]}>
+                A Transaction PIN is required to make payments. Set one in Settings.
+              </Text>
               <TouchableOpacity
-                key={idx}
-                style={[
-                  s.numKey,
-                  key === '' && { opacity: 0 },
-                  { backgroundColor: key === '⌫' ? 'transparent' : colors.bg3 },
-                ]}
-                onPress={() => handleKey(key)}
-                activeOpacity={0.6}
-                disabled={key === '' || locked}
+                style={s.goSettingsBtn}
+                onPress={() => { onCancel(); router.push('/settings' as any); }}
+                activeOpacity={0.85}
               >
-                {key === '⌫' ? (
-                  <Icon name="chevron-left" size={18} color={colors.text} />
-                ) : (
-                  <Text style={[s.numText, { color: colors.text }]}>{key}</Text>
-                )}
+                <Text style={s.goSettingsBtnText}>Go to Settings</Text>
               </TouchableOpacity>
-            ))}
-          </View>
+            </View>
+          ) : (
+            // ── Normal PIN entry ──
+            <>
+              <Text style={[s.subtitle, { color: colors.text3 }]}>
+                Verify with your 4-digit transaction PIN
+              </Text>
 
-          <TouchableOpacity style={s.cancelBtn} onPress={onCancel} activeOpacity={0.7}>
-            <Text style={[s.cancelText, { color: colors.text3 }]}>Cancel</Text>
-          </TouchableOpacity>
+              <Animated.View style={[s.dotsRow, { transform: [{ translateX: shakeAnim }] }]}>
+                {[0,1,2,3].map(i => (
+                  <View
+                    key={i}
+                    style={[
+                      s.dot,
+                      pin.length > i && s.dotFilled,
+                      error && { borderColor: Colors.red },
+                    ]}
+                  />
+                ))}
+              </Animated.View>
+
+              {locked ? (
+                <Text style={[s.errorText, { color: Colors.red }]}>
+                  Locked for {lockSecs}s
+                </Text>
+              ) : error ? (
+                <Text style={[s.errorText, { color: Colors.red }]}>{error}</Text>
+              ) : null}
+
+              <View style={s.numpad}>
+                {NUMPAD.map((key, idx) => (
+                  <TouchableOpacity
+                    key={idx}
+                    style={[
+                      s.numKey,
+                      key === '' && { opacity: 0 },
+                      { backgroundColor: key === '⌫' ? 'transparent' : colors.bg3 },
+                    ]}
+                    onPress={() => handleKey(key)}
+                    activeOpacity={0.6}
+                    disabled={key === '' || locked}
+                  >
+                    {key === '⌫' ? (
+                      <Icon name="chevron-left" size={18} color={colors.text} />
+                    ) : (
+                      <Text style={[s.numText, { color: colors.text }]}>{key}</Text>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <TouchableOpacity style={s.cancelBtn} onPress={onCancel} activeOpacity={0.7}>
+                <Text style={[s.cancelText, { color: colors.text3 }]}>Cancel</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
       </View>
     </Modal>
@@ -192,4 +230,11 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   numText: { fontFamily: Fonts.lexend.bold, fontSize: 22 },
   cancelBtn: { paddingVertical: 14 },
   cancelText: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
+  // No-PIN state
+  noPinWrap: { width: '100%', alignItems: 'center', paddingVertical: 16 },
+  noPinIcon: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  noPinTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, textAlign: 'center', marginBottom: 10, letterSpacing: -0.2 },
+  noPinSub: { fontFamily: Fonts.lexend.regular, fontSize: 12.5, textAlign: 'center', lineHeight: 19, marginBottom: 24, paddingHorizontal: 8 },
+  goSettingsBtn: { backgroundColor: Colors.gold, borderRadius: Radius.full, paddingVertical: 14, paddingHorizontal: 40, alignItems: 'center' },
+  goSettingsBtnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 14, color: '#000' },
 });

@@ -1,14 +1,39 @@
-import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
+// functions/resolve-account/index.ts
+// Resolves a Nigerian bank account number via Flutterwave.
+// Requires a valid Supabase JWT — not open to the public.
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const FLW_SECRET_KEY = Deno.env.get('FLW_SECRET_KEY') ?? '';
+const SUPABASE_URL   = Deno.env.get('SUPABASE_URL') ?? '';
+const SUPABASE_ANON  = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 
 const cors = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin':  '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+
+  // ── Auth guard ──────────────────────────────────────────────────────────────
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+    });
+  }
+
+  const userClient = createClient(SUPABASE_URL, SUPABASE_ANON, {
+    global: { headers: { Authorization: authHeader } },
+  });
+  const { data: { user }, error: authErr } = await userClient.auth.getUser();
+  if (authErr || !user) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+    });
+  }
+  // ────────────────────────────────────────────────────────────────────────────
 
   try {
     const { bank_code, account_number } = await req.json();

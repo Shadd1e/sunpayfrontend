@@ -1,35 +1,46 @@
 import { useRef, useEffect, useState, useMemo } from 'react';
 import {
-  View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView, ActivityIndicator, TextInput,
+  View, Text, StyleSheet, Animated, TouchableOpacity,
+  ScrollView, ActivityIndicator, TextInput, Alert, Modal,
+  SafeAreaView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import * as Linking from 'expo-linking';
+import { WebView } from 'react-native-webview';
 import { Colors, Fonts, Radius, Shadow } from '../constants/theme';
 import { useTheme } from '../hooks/useTheme';
-import { supabase, FLW_PUBLIC_KEY } from '../lib/api';
-// @ts-ignore
-import { PayWithFlutterwave } from 'flutterwave-react-native';
+import { supabase } from '../lib/api';
+import Icon from '../components/Icon';
 
-const AMOUNTS = ['₦1,000', '₦5,000', '₦10,000', '₦20,000', '₦50,000', 'Custom'];
+const AMOUNTS = ['₦1,000', '₦5,000', '₦10,000', '₦20,000', '₦50,000', '₦100,000'];
+
+// ─── FIX: Use hardcoded values (same as api.ts) instead of process.env ────────
+// process.env.EXPO_PUBLIC_* variables were undefined at runtime because they
+// were not defined in .env — this caused "Network request failed" on topup.
+const SUPABASE_URL  = 'https://ndvwrdunisfhvospvufo.supabase.co';
+const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5kdndyZHVuaXNmaHZvc3B2dWZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYzNjQyNzksImV4cCI6MjA5MTk0MDI3OX0.dzcPcNcbEgeo0zcq3zxghiWY3DcvIZSzr-SECmEcdmQ';
+// ─────────────────────────────────────────────────────────────────────────────
+
+type PayMethod = 'card' | 'crypto';
 
 export default function TopUpScreen() {
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
+
   const [selectedAmount, setSelectedAmount] = useState('₦5,000');
-  const [customAmount, setCustomAmount]     = useState('');
-  const [customError, setCustomError]       = useState('');
-  const [success, setSuccess] = useState(false);
+  const [typedAmount, setTypedAmount]       = useState('');
+  const [isTyping, setIsTyping]             = useState(false);
+  const [payMethod, setPayMethod]           = useState<PayMethod>('card');
+  const [success, setSuccess]               = useState(false);
+  const [initiating, setInitiating]         = useState(false);
+  const [paymentUrl, setPaymentUrl]         = useState<string | null>(null);
+  const [showWebView, setShowWebView]       = useState(false);
+  const [userId, setUserId]                 = useState<string | null>(null);
+  const [userLoading, setUserLoading]       = useState(true);
+  const [token, setToken]                   = useState<string | null>(null);
 
-  const [userId, setUserId]       = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState('user@sunpay.ng');
-  const [userName, setUserName]   = useState('SunPay User');
-  const [userLoading, setUserLoading] = useState(true);
-
-  // Generate tx_ref once per mount
-  const txRef = useRef(`SUNPAY-${Date.now()}`);
-
-  const slideAnim = useRef(new Animated.Value(60)).current;
-  const fadeAnim  = useRef(new Animated.Value(0)).current;
+  const amountInputRef = useRef<TextInput>(null);
+  const slideAnim      = useRef(new Animated.Value(60)).current;
+  const fadeAnim       = useRef(new Animated.Value(0)).current;
   const successScale   = useRef(new Animated.Value(0)).current;
   const successOpacity = useRef(new Animated.Value(0)).current;
 
@@ -38,88 +49,124 @@ export default function TopUpScreen() {
       Animated.timing(fadeAnim,  { toValue: 1, duration: 350, useNativeDriver: true }),
       Animated.spring(slideAnim, { toValue: 0, tension: 40, friction: 8, useNativeDriver: true }),
     ]).start();
-  }, []);
 
-  // Handle deep link redirect from Flutterwave (sunpay://topup-complete)
-  useEffect(() => {
-    const sub = Linking.addEventListener('url', ({ url }) => {
-      if (url.includes('topup-complete')) {
-        handlePaymentResponse({ status: 'successful' });
-      }
-    });
-    Linking.getInitialURL().then(url => {
-      if (url?.includes('topup-complete')) handlePaymentResponse({ status: 'successful' });
-    });
-    return () => sub.remove();
-  }, []);
-
-  useEffect(() => {
-    console.log('[SunPay] FLW_PUBLIC_KEY prefix:', FLW_PUBLIC_KEY.slice(0, 10));
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (user) {
-        setUserId(user.id);
-        setUserEmail(user.email ?? 'user@sunpay.ng');
-        setUserName(user.user_metadata?.full_name ?? 'SunPay User');
-        txRef.current = `SUNPAY-${user.id}-${Date.now()}`;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        setUserId(session.user.id);
+        setToken(session.access_token);
       }
       setUserLoading(false);
     });
   }, []);
 
-  const isCustom = selectedAmount === 'Custom';
-  const numericAmount = isCustom
-    ? parseInt(customAmount.replace(/[^0-9]/g, ''), 10) || 0
-    : parseInt(selectedAmount.replace(/[₦,]/g, ''), 10) || 5000;
-  const isAmountValid = numericAmount >= 100;
-  const displayAmount = isCustom
-    ? (numericAmount >= 100 ? `₦${numericAmount.toLocaleString()}` : 'Custom')
-    : selectedAmount;
+  const numericAmount = useMemo(() => {
+    if (typedAmount) return parseInt(typedAmount, 10) || 0;
+    return parseInt(selectedAmount.replace(/[₦,]/g, ''), 10) || 0;
+  }, [typedAmount, selectedAmount]);
 
-  const handleCustomAmountChange = (text: string) => {
-    const digits = text.replace(/[^0-9]/g, '');
-    setCustomAmount(digits);
-    if (!digits) { setCustomError(''); return; }
-    const n = parseInt(digits, 10);
-    if (n < 100)            setCustomError('Minimum amount is ₦100');
-    else if (n > 1_000_000) setCustomError('Maximum amount is ₦1,000,000');
-    else                    setCustomError('');
+  const isAmountValid = numericAmount >= 100 && numericAmount <= 1_000_000;
+
+  const amountError = useMemo(() => {
+    if (!typedAmount) return '';
+    if (numericAmount < 100)       return 'Minimum is ₦100';
+    if (numericAmount > 1_000_000) return 'Maximum is ₦1,000,000';
+    return '';
+  }, [numericAmount, typedAmount]);
+
+  const triggerSuccess = () => {
+    setShowWebView(false);
+    setPaymentUrl(null);
+    setSuccess(true);
+    Animated.parallel([
+      Animated.spring(successScale,   { toValue: 1, tension: 40, friction: 6, useNativeDriver: true }),
+      Animated.timing(successOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
+    ]).start();
+    setTimeout(() => router.back(), 2500);
   };
 
-  // Build config only when all values are ready — stored in memo so it never flickers
-  const paymentConfig = useMemo(() => {
-    if (!userId || numericAmount < 100) return null;
-    const config = {
-      authorization:   FLW_PUBLIC_KEY,   // v1.x uses 'authorization', not 'public_key'
-      tx_ref:          txRef.current,
-      amount:          numericAmount,
-      currency:        'NGN',
-      payment_options: 'card,banktransfer,ussd',
-      customer: {
-        email:       userEmail,
-        name:        userName,
-        phonenumber: '',
-      },
-      customizations: {
-        title:       'SunPay Top Up',
-        description: 'Add SunCoins to your wallet',
-      },
-    };
-    console.log('[SunPay] paymentConfig:', config);
-    return config;
-  }, [userId, numericAmount, userEmail, userName]);
+  const handleChipPress = (a: string) => {
+    setSelectedAmount(a);
+    setTypedAmount('');
+    setIsTyping(false);
+  };
 
-  const handlePaymentResponse = (data: { status: string }) => {
-    if (data.status === 'successful' || data.status === 'completed') {
-      setSuccess(true);
-      Animated.parallel([
-        Animated.spring(successScale,   { toValue: 1, tension: 40, friction: 6, useNativeDriver: true }),
-        Animated.timing(successOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
-      ]).start();
-      setTimeout(() => router.back(), 2200);
+  const handleAmountTap = () => {
+    setIsTyping(true);
+    setTimeout(() => amountInputRef.current?.focus(), 60);
+  };
+
+  const handleTypedChange = (text: string) => {
+    setTypedAmount(text.replace(/[^0-9]/g, ''));
+  };
+
+  const handleAmountBlur = () => {
+    if (!typedAmount || numericAmount < 100) {
+      setIsTyping(false);
+      setTypedAmount('');
     }
   };
 
-  const s = styles(colors, isDark);
+  const handlePay = async () => {
+    if (!isAmountValid || !token) return;
+    setInitiating(true);
+    try {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/initiate-topup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type':  'application/json',
+          'Authorization': `Bearer ${token}`,
+          'apikey':        SUPABASE_ANON,
+        },
+        body: JSON.stringify({ amount: numericAmount }),
+      });
+
+      const json = await res.json();
+
+      if (!json.link) {
+        Alert.alert('Error', json.error ?? 'Could not initiate payment. Please try again.');
+        setInitiating(false);
+        return;
+      }
+
+      setPaymentUrl(json.link);
+      setShowWebView(true);
+    } catch (e: any) {
+      Alert.alert('Error', e.message ?? 'Something went wrong. Please try again.');
+    }
+    setInitiating(false);
+  };
+
+  // Detect when Flutterwave redirects to sunpay://topup-complete
+  const handleWebViewNav = (navState: { url: string }) => {
+    const { url } = navState;
+    if (
+      url.includes('topup-complete') ||
+      url.includes('status=successful') ||
+      url.includes('status=completed')
+    ) {
+      triggerSuccess();
+    }
+    if (url.includes('status=cancelled') || url.includes('status=failed')) {
+      setShowWebView(false);
+      setPaymentUrl(null);
+      Alert.alert('Payment Cancelled', 'Your payment was not completed.');
+    }
+  };
+
+  const handleCloseWebView = () => {
+    setShowWebView(false);
+    setPaymentUrl(null);
+    Alert.alert(
+      'Payment Complete?',
+      'Did you complete the payment?',
+      [
+        { text: 'No, cancel', style: 'cancel' },
+        { text: 'Yes, I paid', onPress: triggerSuccess },
+      ]
+    );
+  };
+
+  const s = styles(colors);
 
   return (
     <Animated.View style={[s.root, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
@@ -131,86 +178,114 @@ export default function TopUpScreen() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scroll}>
-        <View style={[s.amountDisplay, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[s.amountLabel, { color: colors.text2 }]}>You are loading</Text>
-          <Text style={s.amountValue}>
-            <Text style={{ color: Colors.gold }}>₦</Text>
-            {numericAmount > 0 ? numericAmount.toLocaleString() : '—'}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={s.scroll}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Amount display card */}
+        <TouchableOpacity
+          style={[s.amountDisplay, { backgroundColor: colors.card, borderColor: isTyping ? Colors.gold : colors.border }]}
+          onPress={handleAmountTap}
+          activeOpacity={1}
+        >
+          <Text style={[s.amountLabel, { color: colors.text2 }]}>
+            {isTyping ? 'Enter amount' : 'You are loading · tap to change'}
           </Text>
-          <Text style={[s.amountSub, { color: colors.text2 }]}>
-            = {numericAmount > 0 ? numericAmount.toLocaleString() : '—'} SunCoins added to your balance
-          </Text>
-        </View>
-
-        <View style={s.amountGrid}>
-          {AMOUNTS.map(a => (
-            <TouchableOpacity
-              key={a}
-              style={[
-                s.amountChip,
-                { backgroundColor: colors.bg3, borderColor: colors.border },
-                selectedAmount === a && { borderColor: Colors.gold, backgroundColor: Colors.goldDim },
-              ]}
-              onPress={() => {
-                setSelectedAmount(a);
-                if (a !== 'Custom') { setCustomAmount(''); setCustomError(''); }
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={[s.amountChipText, { color: selectedAmount === a ? Colors.gold : colors.text2 }]}>
-                {a}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {isCustom && (
-          <View style={s.customInputWrap}>
-            <View style={[
-              s.customInputRow,
-              { backgroundColor: colors.bg3, borderColor: customError ? Colors.red : customAmount && !customError ? Colors.gold : colors.border },
-            ]}>
-              <Text style={[s.customPrefix, { color: Colors.gold }]}>₦</Text>
-              <TextInput
-                style={[s.customInput, { color: colors.text }]}
-                value={customAmount}
-                onChangeText={handleCustomAmountChange}
-                keyboardType="number-pad"
-                placeholder="Enter amount"
-                placeholderTextColor={colors.text3}
-                autoFocus
-              />
-            </View>
-            {customError ? <Text style={s.customError}>{customError}</Text> : null}
+          <View style={s.amountInputRow}>
+            <Text style={[s.amountCurrency, { color: Colors.gold }]}>₦</Text>
+            <TextInput
+              ref={amountInputRef}
+              style={[s.amountTypeInput, { color: colors.text }]}
+              value={isTyping ? typedAmount : (numericAmount > 0 ? numericAmount.toLocaleString() : '—')}
+              onChangeText={handleTypedChange}
+              onBlur={handleAmountBlur}
+              onFocus={() => setIsTyping(true)}
+              keyboardType="number-pad"
+              placeholder="0"
+              placeholderTextColor={colors.text3}
+              editable={true}
+              caretHidden={!isTyping}
+            />
           </View>
-        )}
+          {amountError
+            ? <Text style={s.amountError}>{amountError}</Text>
+            : <Text style={[s.amountSub, { color: colors.text2 }]}>
+                = {numericAmount > 0 ? numericAmount.toLocaleString() : '—'} SunCoins
+              </Text>
+          }
+        </TouchableOpacity>
 
-        {userLoading ? (
-          <ActivityIndicator color={Colors.gold} style={{ marginTop: 24, marginBottom: 12 }} />
-        ) : paymentConfig ? (
-          <PayWithFlutterwave
-            onRedirect={handlePaymentResponse}
-            options={paymentConfig}
-            customButton={({ onPress, disabled }: { onPress: () => void; disabled: boolean }) => {
-              console.log('[SunPay] customButton rendered, disabled:', disabled);
-              return (
-                <TouchableOpacity
-                  style={[s.btnPrimary, { opacity: disabled ? 0.5 : 1 }]}
-                  onPress={onPress}
-                  activeOpacity={0.85}
-                  disabled={disabled}
-                >
-                  <Text style={s.btnText}>Load {displayAmount} → SunCoins</Text>
-                </TouchableOpacity>
-              );
-            }}
-          />
-        ) : (
-          <TouchableOpacity style={[s.btnPrimary, { opacity: 0.4 }]} disabled activeOpacity={1}>
-            <Text style={s.btnText}>
-              {!userId ? 'Loading...' : 'Enter a valid amount'}
+        {/* Quick-select chips */}
+        <View style={s.amountGrid}>
+          {AMOUNTS.map(a => {
+            const isActive = !typedAmount && selectedAmount === a;
+            return (
+              <TouchableOpacity
+                key={a}
+                style={[
+                  s.amountChip,
+                  { backgroundColor: colors.bg3, borderColor: colors.border },
+                  isActive && { borderColor: Colors.gold, backgroundColor: Colors.goldDim },
+                ]}
+                onPress={() => handleChipPress(a)}
+                activeOpacity={0.7}
+              >
+                <Text style={[s.amountChipText, { color: isActive ? Colors.gold : colors.text2 }]}>
+                  {a}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Payment method toggle */}
+        <View style={[s.methodToggle, { backgroundColor: colors.bg3 }]}>
+          <TouchableOpacity
+            style={[s.methodBtn, payMethod === 'card' && s.methodBtnActive]}
+            onPress={() => setPayMethod('card')}
+            activeOpacity={0.7}
+          >
+            <Icon name="credit-card" size={14} color={payMethod === 'card' ? '#000' : colors.text3} />
+            <Text style={[s.methodBtnText, payMethod === 'card' && s.methodBtnTextActive]}>Card / Bank</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[s.methodBtn, payMethod === 'crypto' && s.methodBtnActive]}
+            onPress={() => setPayMethod('crypto')}
+            activeOpacity={0.7}
+          >
+            <Icon name="zap" size={14} color={payMethod === 'crypto' ? '#000' : colors.text3} />
+            <Text style={[s.methodBtnText, payMethod === 'crypto' && s.methodBtnTextActive]}>Crypto</Text>
+          </TouchableOpacity>
+        </View>
+
+        {payMethod === 'crypto' ? (
+          <View style={[s.comingSoonBox, { backgroundColor: colors.bg3, borderColor: colors.border }]}>
+            <Icon name="clock" size={28} color={colors.text3} />
+            <Text style={[s.comingSoonTitle, { color: colors.text }]}>Coming Soon</Text>
+            <Text style={[s.comingSoonSub, { color: colors.text3 }]}>
+              Crypto top-up is currently in the works. Check back soon!
             </Text>
+          </View>
+        ) : userLoading ? (
+          <ActivityIndicator color={Colors.gold} style={{ marginTop: 24, marginBottom: 12 }} />
+        ) : (
+          <TouchableOpacity
+            style={[s.btn, { opacity: (!isAmountValid || initiating) ? 0.5 : 1 }]}
+            onPress={handlePay}
+            activeOpacity={0.85}
+            disabled={!isAmountValid || initiating || !userId}
+          >
+            {initiating
+              ? <ActivityIndicator color="#000" />
+              : <Text style={s.btnText}>
+                  {!userId
+                    ? 'Loading…'
+                    : !isAmountValid
+                    ? 'Enter a valid amount'
+                    : `Load ₦${numericAmount.toLocaleString()} → SunCoins`}
+                </Text>
+            }
           </TouchableOpacity>
         )}
 
@@ -219,12 +294,43 @@ export default function TopUpScreen() {
         </Text>
       </ScrollView>
 
+      {/* Inline WebView payment modal */}
+      <Modal
+        visible={showWebView}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={handleCloseWebView}
+      >
+        <SafeAreaView style={s.webViewContainer}>
+          <View style={s.webViewHeader}>
+            <Text style={s.webViewTitle}>Secure Payment</Text>
+            <TouchableOpacity onPress={handleCloseWebView} style={s.webViewClose} activeOpacity={0.7}>
+              <Icon name="x" size={18} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          {paymentUrl ? (
+            <WebView
+              source={{ uri: paymentUrl }}
+              onNavigationStateChange={handleWebViewNav}
+              startInLoadingState
+              renderLoading={() => (
+                <View style={s.webViewLoading}>
+                  <ActivityIndicator color={Colors.gold} size="large" />
+                  <Text style={[s.webViewLoadingText, { color: colors.text2 }]}>Loading payment…</Text>
+                </View>
+              )}
+              style={{ flex: 1 }}
+            />
+          ) : null}
+        </SafeAreaView>
+      </Modal>
+
       {success && (
         <Animated.View style={[s.successOverlay, { opacity: successOpacity }]}>
           <Animated.View style={[s.successBox, { backgroundColor: colors.card, transform: [{ scale: successScale }] }]}>
             <Text style={s.successCheck}>✓</Text>
-            <Text style={[s.successTitle, { color: colors.text }]}>SunCoins Added!</Text>
-            <Text style={[s.successSub, { color: colors.text2 }]}>Your balance has been updated</Text>
+            <Text style={[s.successTitle, { color: colors.text }]}>Top Up Initiated</Text>
+            <Text style={[s.successSub, { color: colors.text2 }]}>Your SunCoins will be credited shortly</Text>
           </Animated.View>
         </Animated.View>
       )}
@@ -232,33 +338,44 @@ export default function TopUpScreen() {
   );
 }
 
-const styles = (colors: typeof Colors.light, isDark: boolean) =>
-  StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-    handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginTop: 12 },
-    header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 20, paddingBottom: 16 },
-    title: { fontFamily: Fonts.lexend.extraBold, fontSize: 18, color: colors.text },
-    closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.bg3, alignItems: 'center', justifyContent: 'center' },
-    closeText: { fontSize: 14, fontFamily: Fonts.lexend.bold },
-    scroll: { paddingHorizontal: 20, paddingBottom: 40 },
-    amountDisplay: { borderRadius: Radius.xl, borderWidth: 1, padding: 20, alignItems: 'center', marginBottom: 16 },
-    amountLabel: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginBottom: 8 },
-    amountValue: { fontFamily: Fonts.lexend.extraBold, fontSize: 36, color: colors.text, letterSpacing: -1 },
-    amountSub: { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 6, textAlign: 'center' },
-    amountGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
-    amountChip: { width: '30%', paddingVertical: 13, borderRadius: 13, borderWidth: 1, alignItems: 'center' },
-    amountChipText: { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
-    customInputWrap: { marginBottom: 16 },
-    customInputRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1.5, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 14 },
-    customPrefix: { fontFamily: Fonts.lexend.extraBold, fontSize: 20, marginRight: 6 },
-    customInput: { flex: 1, fontFamily: Fonts.lexend.extraBold, fontSize: 20 },
-    customError: { fontFamily: Fonts.lexend.regular, fontSize: 11, color: Colors.red, marginTop: 5 },
-    btnPrimary: { backgroundColor: Colors.gold, borderRadius: Radius.lg, paddingVertical: 18, alignItems: 'center', marginTop: 20, marginBottom: 12, ...Shadow.gold },
-    btnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 14, color: '#000' },
-    disclaimer: { fontFamily: Fonts.lexend.regular, fontSize: 10.5, textAlign: 'center' },
-    successOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-    successBox: { borderRadius: 24, padding: 40, alignItems: 'center', width: '75%' },
-    successCheck: { fontSize: 48, color: Colors.green, marginBottom: 16 },
-    successTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 20, marginBottom: 8 },
-    successSub: { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center' },
-  });
+const styles = (colors: typeof Colors.light) => StyleSheet.create({
+  root:                { flex: 1, backgroundColor: colors.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  handle:              { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginTop: 12 },
+  header:              { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 20, paddingBottom: 16 },
+  title:               { fontFamily: Fonts.lexend.extraBold, fontSize: 18, color: colors.text },
+  closeBtn:            { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.bg3, alignItems: 'center', justifyContent: 'center' },
+  closeText:           { fontSize: 14, fontFamily: Fonts.lexend.bold },
+  scroll:              { paddingHorizontal: 20, paddingBottom: 40 },
+  amountDisplay:       { borderRadius: Radius.xl, borderWidth: 1.5, padding: 20, alignItems: 'center', marginBottom: 16 },
+  amountLabel:         { fontFamily: Fonts.lexend.regular, fontSize: 12, marginBottom: 10 },
+  amountInputRow:      { flexDirection: 'row', alignItems: 'center' },
+  amountCurrency:      { fontFamily: Fonts.lexend.extraBold, fontSize: 36, letterSpacing: -1, marginRight: 2 },
+  amountTypeInput:     { fontFamily: Fonts.lexend.extraBold, fontSize: 36, letterSpacing: -1, minWidth: 60, padding: 0 },
+  amountSub:           { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 6, textAlign: 'center' },
+  amountError:         { fontFamily: Fonts.lexend.semiBold, fontSize: 11, color: Colors.red, marginTop: 6 },
+  amountGrid:          { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
+  amountChip:          { width: '30%', paddingVertical: 13, borderRadius: 13, borderWidth: 1, alignItems: 'center' },
+  amountChipText:      { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
+  methodToggle:        { flexDirection: 'row', borderRadius: Radius.full, padding: 4, marginBottom: 20 },
+  methodBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: Radius.full },
+  methodBtnActive:     { backgroundColor: Colors.gold },
+  methodBtnText:       { fontFamily: Fonts.lexend.bold, fontSize: 13, color: colors.text3 },
+  methodBtnTextActive: { color: '#000' },
+  comingSoonBox:       { borderRadius: Radius.xl, borderWidth: 1, borderStyle: 'dashed', padding: 36, alignItems: 'center', gap: 10, marginTop: 4, marginBottom: 16 },
+  comingSoonTitle:     { fontFamily: Fonts.lexend.extraBold, fontSize: 17, marginTop: 4 },
+  comingSoonSub:       { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  btn:                 { backgroundColor: Colors.gold, borderRadius: Radius.lg, paddingVertical: 18, alignItems: 'center', marginTop: 4, marginBottom: 12, ...Shadow.gold },
+  btnText:             { fontFamily: Fonts.lexend.extraBold, fontSize: 14, color: '#000' },
+  disclaimer:          { fontFamily: Fonts.lexend.regular, fontSize: 10.5, textAlign: 'center', marginTop: 8 },
+  webViewContainer:    { flex: 1, backgroundColor: colors.bg },
+  webViewHeader:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
+  webViewTitle:        { fontFamily: Fonts.lexend.extraBold, fontSize: 16, color: colors.text },
+  webViewClose:        { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.bg3, alignItems: 'center', justifyContent: 'center' },
+  webViewLoading:      { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  webViewLoadingText:  { fontFamily: Fonts.lexend.regular, fontSize: 13 },
+  successOverlay:      { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  successBox:          { borderRadius: 24, padding: 40, alignItems: 'center', width: '75%' },
+  successCheck:        { fontSize: 48, color: Colors.green, marginBottom: 16 },
+  successTitle:        { fontFamily: Fonts.lexend.extraBold, fontSize: 20, marginBottom: 8 },
+  successSub:          { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center' },
+});

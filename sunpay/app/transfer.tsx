@@ -153,13 +153,13 @@ export default function TransferScreen() {
       setStep('success');
       Animated.spring(successScale, { toValue: 1, tension: 40, friction: 6, useNativeDriver: true }).start();
 
-      // Prompt to save favourite
+      // Prompt to save favourite - removed setTimeout, now just router.back()
       Alert.alert(
         'Save Recipient?',
         `Save ${recipient.name} to favourites for quick transfers?`,
         [
-          { text: 'Skip', style: 'cancel', onPress: () => setTimeout(() => router.back(), 2000) },
-          { text: 'Save', onPress: async () => { await saveFavourite(recipient!.id, recipient!.name); setTimeout(() => router.back(), 2000); } },
+          { text: 'Skip', style: 'cancel', onPress: () => router.back() },
+          { text: 'Save', onPress: async () => { await saveFavourite(recipient!.id, recipient!.name); router.back(); } },
         ]
       );
     } catch (_) {
@@ -306,7 +306,7 @@ export default function TransferScreen() {
 
         {step === 'confirm' && recipient && (
           <>
-            <View style={[s.confirmCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={[s.confirmCard, { backgroundColor: colors.card }]}>
               <Text style={[s.confirmLabel, { color: colors.text3 }]}>SENDING TO</Text>
               <View style={s.confirmRecipient}>
                 <View style={s.recipientAvatar}>
@@ -329,10 +329,10 @@ export default function TransferScreen() {
               ) : null}
             </View>
 
-            <View style={[s.warningBox, { backgroundColor: colors.bg3, borderColor: colors.border }]}>
+            <View style={[s.warningBox, { backgroundColor: colors.bg3 }]}>
               <Icon name="alert" size={14} color={colors.text3} />
               <Text style={[s.warningText, { color: colors.text3 }]}>
-                SunCoin transfers are instant and cannot be reversed. Confirm the recipient before sending.
+                SunCoins are utility gift vouchers for vehicle washing and detailing services and cannot be converted to Naira or withdrawn to a bank account. Transfers are instant, free, and cannot be reversed — confirm the recipient before sending.
               </Text>
             </View>
 
@@ -365,6 +365,13 @@ export default function TransferScreen() {
                 New balance: <Text style={{ color: Colors.gold }}>₦{newBalance.toLocaleString('en-NG')}</Text>
               </Text>
             )}
+            <TouchableOpacity
+              style={[s.btnPrimary, { marginTop: 24, paddingHorizontal: 32, width: '100%' }]}
+              onPress={() => router.back()}
+              activeOpacity={0.85}
+            >
+              <Text style={s.btnText}>Done</Text>
+            </TouchableOpacity>
           </Animated.View>
         </View>
       )}
@@ -411,13 +418,13 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   btnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 15, color: '#000' },
   btnBack: { alignItems: 'center', paddingVertical: 14 },
   btnBackText: { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
-  confirmCard: { borderRadius: 18, borderWidth: 1, padding: 20, marginBottom: 14 },
+  confirmCard: { borderRadius: 18, padding: 20, marginBottom: 14 },
   confirmLabel: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 8 },
   confirmRecipient: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
   confirmDivider: { height: 1, backgroundColor: colors.border, marginVertical: 16 },
   confirmAmount: { fontFamily: Fonts.lexend.extraBold, fontSize: 32, color: Colors.gold, letterSpacing: -1 },
   confirmNote: { fontFamily: Fonts.lexend.regular, fontSize: 13 },
-  warningBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 13, borderWidth: 1, marginBottom: 4 },
+  warningBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 13, marginBottom: 4 },
   warningText: { fontFamily: Fonts.lexend.regular, fontSize: 11.5, flex: 1, lineHeight: 17 },
   successOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
   successBox: { borderRadius: 24, padding: 40, alignItems: 'center', width: '75%' },

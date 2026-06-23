@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView, Activit
 import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon from '../../components/Icon';
+import Skeleton, { SkeletonRow } from '../../components/Skeleton';
 import SunPayLogo from '../../components/SunPayLogo';
 import { nfc } from '../../lib/api';
 
@@ -76,9 +77,14 @@ export default function CardScreen() {
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.scroll}>
         {card === undefined ? (
-          <ActivityIndicator color={Colors.gold} style={{ marginTop: 40 }} />
+          <View style={{ gap: 12, marginTop: 8 }}>
+            <Skeleton width="100%" height={190} radius={22} />
+            <Skeleton width="60%" height={12} radius={5} style={{ alignSelf: 'center', marginTop: 8 }} />
+            <SkeletonRow style={{ backgroundColor: colors.card, borderRadius: 16, padding: 16 }} />
+            <SkeletonRow style={{ backgroundColor: colors.card, borderRadius: 16, padding: 16 }} />
+          </View>
         ) : card === null ? (
-          <Animated.View style={[s.noCardBox, { backgroundColor: colors.card, borderColor: colors.border, opacity: contentAnim }]}>
+          <Animated.View style={[s.noCardBox, { backgroundColor: colors.card, opacity: contentAnim }]}>
             <Icon name="card" size={36} color={colors.text3} />
             <Text style={[s.noCardTitle, { color: colors.text }]}>No card linked yet</Text>
             <Text style={[s.noCardSub, { color: colors.text2 }]}>
@@ -128,7 +134,7 @@ export default function CardScreen() {
             </Animated.View>
 
             {/* Status */}
-            <Animated.View style={[s.statusRow, { backgroundColor: colors.card, borderColor: colors.border, opacity: contentAnim }]}>
+            <Animated.View style={[s.statusRow, { backgroundColor: colors.card, opacity: contentAnim }]}>
               <View style={s.statusLeft}>
                 <View style={[s.statusDot, { backgroundColor: card.is_frozen ? Colors.red : Colors.green }]} />
                 <Text style={[s.statusText, { color: colors.text }]}>
@@ -147,7 +153,7 @@ export default function CardScreen() {
                 { label: 'Status',    value: card.is_frozen ? 'Frozen' : 'Active', gold: false },
                 { label: 'Linked',    value: new Date(card.linked_at).toLocaleDateString('en-NG', { year: 'numeric', month: 'short', day: 'numeric' }) },
               ].map(r => (
-                <View key={r.label} style={[s.infoRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View key={r.label} style={[s.infoRow, { backgroundColor: colors.card }]}>
                   <Text style={[s.infoLabel, { color: colors.text2 }]}>{r.label}</Text>
                   <Text style={[s.infoValue, { color: r.gold ? Colors.gold : colors.text }]}>{r.value}</Text>
                 </View>
@@ -188,10 +194,10 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   header: { paddingHorizontal: 22, paddingTop: 56, paddingBottom: 16 },
   title: { fontFamily: Fonts.lexend.extraBold, fontSize: 24, color: colors.text, letterSpacing: -0.5 },
   scroll: { paddingHorizontal: 20, paddingBottom: 24 },
-  noCardBox: { borderRadius: 20, borderWidth: 1, padding: 32, alignItems: 'center', marginTop: 24, gap: 12 },
+  noCardBox: { borderRadius: 22, padding: 32, alignItems: 'center', marginTop: 24, gap: 12 },
   noCardTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 18 },
   noCardSub: { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center', lineHeight: 20 },
-  card: { height: 190, borderRadius: 20, overflow: 'hidden', marginBottom: 24, ...Shadow.gold },
+  card: { height: 190, borderRadius: 22, overflow: 'hidden', marginBottom: 24, ...Shadow.gold },
   cardBg: { ...StyleSheet.absoluteFillObject, backgroundColor: '#100E00' },
   cardAccent: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 4, backgroundColor: Colors.gold, opacity: 0.6 },
   cardContent: { flex: 1, padding: 20, justifyContent: 'space-between' },
@@ -210,13 +216,13 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   tapIconWrap: { width: 42, height: 42, borderRadius: 21, backgroundColor: Colors.goldDim, alignItems: 'center', justifyContent: 'center' },
   tapLabel: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, letterSpacing: -0.3 },
   tapSub: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 4 },
-  statusRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 14, borderWidth: 1, marginBottom: 11 },
+  statusRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 16, marginBottom: 12 },
   statusLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   statusText: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
   manageBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 9, backgroundColor: Colors.goldDim, borderWidth: 1, borderColor: Colors.gold + '40' },
   manageBtnText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: Colors.gold },
-  infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 13, borderWidth: 1 },
+  infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 15 },
   infoLabel: { fontFamily: Fonts.lexend.regular, fontSize: 11.5 },
   infoValue: { fontFamily: Fonts.lexend.bold, fontSize: 12.5 },
   actionBtns: { gap: 9, marginTop: 11 },

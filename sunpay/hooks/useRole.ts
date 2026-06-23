@@ -7,6 +7,7 @@ interface RoleContextType {
   sunpayId: string;
   businessName: string;
   dailyLimit: number | null;
+  isVerified: boolean;
   refreshRole: () => void;
 }
 
@@ -15,6 +16,7 @@ export const RoleContext = createContext<RoleContextType>({
   sunpayId: '',
   businessName: '',
   dailyLimit: null,
+  isVerified: false,
   refreshRole: () => {},
 });
 

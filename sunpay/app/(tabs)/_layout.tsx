@@ -1,7 +1,6 @@
 import { Tabs } from 'expo-router';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme } from '../../hooks/useTheme';
-import { useRole } from '../../hooks/useRole';
 import { Colors, Fonts } from '../../constants/theme';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import Icon, { IconName } from '../../components/Icon';
@@ -11,18 +10,15 @@ const TAB_MAP: Record<string, { label: string; icon: IconName }> = {
   history:  { label: 'History',  icon: 'history'  },
   services: { label: 'Services', icon: 'services' },
   card:     { label: 'My Card',  icon: 'card'     },
-  merchant: { label: 'Merchant', icon: 'store'    },
   profile:  { label: 'Profile',  icon: 'profile'  },
 };
-
-const TAB_ORDER = ['index', 'history', 'services', 'card', 'merchant', 'profile'];
+const TAB_ORDER = ['index', 'history', 'services', 'card', 'profile'];
 
 function CustomTabBar({ state, navigation }: BottomTabBarProps) {
   const { colors } = useTheme();
-  const { role } = useRole();
 
   const visibleRoutes = state.routes
-    .filter(r => TAB_MAP[r.name] && (r.name !== 'merchant' || role === 'merchant'))
+    .filter(r => !!TAB_MAP[r.name])
     .sort((a, b) => TAB_ORDER.indexOf(a.name) - TAB_ORDER.indexOf(b.name));
 
   return (

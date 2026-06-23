@@ -20,7 +20,7 @@ export type IconName =
   | 'sun' | 'moon' | 'qr' | 'nfc' | 'check'
   | 'credit-card' | 'bank' | 'bitcoin' | 'freeze'
   | 'alert' | 'share' | 'copy' | 'download' | 'trash' | 'store'
-  | 'star' | 'wallet' | 'plus';
+  | 'star' | 'wallet' | 'plus' | 'bulb' | 'sim';
 
 export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.7 }: IconProps) {
   const p = { stroke: color, strokeWidth, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, fill: 'none' };
@@ -323,6 +323,23 @@ export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.
       <Svg width={size} height={size} viewBox="0 0 24 24">
         <Line {...p} x1="12" y1="5" x2="12" y2="19" />
         <Line {...p} x1="5" y1="12" x2="19" y2="12" />
+      </Svg>
+    ),
+    bulb: (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path {...p} d="M12 3C9.1 3 6.8 5.2 6.8 8C6.8 10.1 7.9 11.5 8.7 12.5C9.6 13.6 10.2 14.2 10.4 15L13.6 15C13.8 14.2 14.4 13.6 15.3 12.5C16.1 11.5 17.2 10.1 17.2 8C17.2 5.2 14.9 3 12 3Z" />
+        <Polyline {...p} points="13 6.3 10.3 11 12.4 11 10.8 14.2" />
+        <Line {...p} x1="10.6" y1="17" x2="13.4" y2="17" />
+        <Line {...p} x1="10.9" y1="19" x2="13.1" y2="19" />
+        <Line {...p} x1="11.3" y1="21" x2="12.7" y2="21" />
+      </Svg>
+    ),
+    sim: (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path {...p} d="M8.2 3H13.5L17 6.5V18.8A2.2 2.2 0 0 1 14.8 21H8.2A2.2 2.2 0 0 1 6 18.8V5.2A2.2 2.2 0 0 1 8.2 3Z" />
+        <Rect {...p} x="8.5" y="8" width="6" height="4.5" rx="1" />
+        <Line {...p} x1="8.5" y1="15.5" x2="14.5" y2="15.5" />
+        <Line {...p} x1="8.5" y1="18" x2="12.5" y2="18" />
       </Svg>
     ),
   };

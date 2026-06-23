@@ -30,56 +30,99 @@ serve(async (req) => {
       return new Response(JSON.stringify({ error: 'referral_code is required' }), { status: 400, headers: cors });
     }
 
-    // Prevent self-referral — check if current user owns this code
-    const { data: selfCheck } = await supabase.from('profiles').select('id').eq('referral_code', referral_code.trim()).eq('id', user.id).single();
+    // Prevent self-referral
+    const { data: selfCheck } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('referral_code', referral_code.trim())
+      .eq('id', user.id)
+      .single();
     if (selfCheck) {
       return new Response(JSON.stringify({ error: 'You cannot use your own referral code' }), { status: 400, headers: cors });
     }
 
     // Check if user already used a referral code
-    const { data: currentUser } = await supabase.from('profiles').select('referral_used').eq('id', user.id).single();
+    const { data: currentUser } = await supabase
+      .from('profiles')
+      .select('referral_used')
+      .eq('id', user.id)
+      .single();
     if (currentUser?.referral_used) {
       return new Response(JSON.stringify({ error: 'You have already used a referral code' }), { status: 400, headers: cors });
     }
 
     // Find referrer
-    const { data: referrer } = await supabase.from('profiles').select('id').eq('referral_code', referral_code.trim()).single();
+    const { data: referrer } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('referral_code', referral_code.trim())
+      .single();
     if (!referrer) {
       return new Response(JSON.stringify({ error: 'Invalid referral code' }), { status: 400, headers: cors });
     }
 
+    // Credit new user
+    const { error: creditNewErr } = await supabase.rpc('credit_wallet', {
+      p_user_id: user.id,
+      p_amount:  REFERRAL_BONUS,
+    });
+    if (creditNewErr) throw new Error(`Failed to credit new user: ${creditNewErr.message}`);
+
+    // Credit referrer — rollback new user credit on failure
+    const { error: creditRefErr } = await supabase.rpc('credit_wallet', {
+      p_user_id: referrer.id,
+      p_amount:  REFERRAL_BONUS,
+    });
+    if (creditRefErr) {
+      await supabase.rpc('deduct_wallet', { p_user_id: user.id, p_amount: REFERRAL_BONUS });
+      throw new Error(`Failed to credit referrer: ${creditRefErr.message}`);
+    }
+
+    // Get wallet balances for transaction records
+    const { data: newUserWallet } = await supabase
+      .from('wallets').select('balance').eq('user_id', user.id).single();
+    const { data: referrerWallet } = await supabase
+      .from('wallets').select('balance').eq('user_id', referrer.id).single();
+
     const now = new Date().toISOString();
 
-    // Credit both users
-    await Promise.all([
-      supabase.rpc('credit_wallet', { p_user_id: user.id, p_amount: REFERRAL_BONUS }),
-      supabase.rpc('credit_wallet', { p_user_id: referrer.id, p_amount: REFERRAL_BONUS }),
-    ]);
-
-    // Log transactions for both
-    await supabase.from('transactions').insert([
+    // Insert transaction records — using correct schema fields
+    const { error: txErr } = await supabase.from('transactions').insert([
       {
-        user_id: user.id,
-        type: 'referral_bonus',
-        amount: REFERRAL_BONUS,
-        description: 'Referral bonus — welcome reward',
-        created_at: now,
+        user_id:        user.id,
+        type:           'referral_bonus',
+        amount:         REFERRAL_BONUS,
+        direction:      'credit',
+        balance_before: (newUserWallet?.balance ?? REFERRAL_BONUS) - REFERRAL_BONUS,
+        balance_after:  newUserWallet?.balance ?? REFERRAL_BONUS,
+        note:           'Referral bonus — welcome reward',
+        status:         'success',
+        created_at:     now,
       },
       {
-        user_id: referrer.id,
-        type: 'referral_bonus',
-        amount: REFERRAL_BONUS,
-        description: 'Referral bonus — friend joined',
-        created_at: now,
+        user_id:        referrer.id,
+        type:           'referral_bonus',
+        amount:         REFERRAL_BONUS,
+        direction:      'credit',
+        balance_before: (referrerWallet?.balance ?? REFERRAL_BONUS) - REFERRAL_BONUS,
+        balance_after:  referrerWallet?.balance ?? REFERRAL_BONUS,
+        note:           'Referral bonus — friend joined',
+        status:         'success',
+        created_at:     now,
       },
     ]);
+    if (txErr) {
+      // Non-fatal: coins already credited
+      console.error('[process-referral] transaction insert error:', txErr.message);
+    }
 
-    // Mark referral as used
+    // Mark referral as used on new user's profile
     await supabase.from('profiles').update({ referral_used: true }).eq('id', user.id);
 
     return new Response(JSON.stringify({ success: true, bonus: REFERRAL_BONUS }), {
       headers: { ...cors, 'Content-Type': 'application/json' },
     });
+
   } catch (e: any) {
     return new Response(JSON.stringify({ error: e.message }), {
       status: 500, headers: { ...cors, 'Content-Type': 'application/json' },

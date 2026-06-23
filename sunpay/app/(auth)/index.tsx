@@ -152,15 +152,6 @@ export default function SplashScreen() {
           <Text style={styles.btnGhostText}>I already have an account</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={() => router.push({ pathname: '/(auth)/register', params: { role: 'merchant' } })}
-          activeOpacity={0.7}
-        >
-          <Text style={styles.sellText}>
-            Sell with <Text style={styles.sellAccent}>SunPay →</Text>
-          </Text>
-        </TouchableOpacity>
-
         <Text style={styles.brand}>Sun Jade Nigeria Limited</Text>
       </Animated.View>
 
@@ -292,14 +283,5 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
     textTransform: 'uppercase',
     marginTop: 4,
-  },
-  sellText: {
-    fontFamily: Fonts.lexend.semiBold,
-    fontSize: 12,
-    color: Colors.light.text2,
-  },
-  sellAccent: {
-    color: Colors.gold,
-    fontFamily: Fonts.lexend.bold,
   },
 });

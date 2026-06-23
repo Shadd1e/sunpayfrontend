@@ -29,7 +29,11 @@ serve(async (req) => {
     if (authErr || !user) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: cors });
 
     // Verify merchant role
-    const { data: prof } = await supabase.from('profiles').select('role, bank_code, account_number, account_name, bank_name').eq('id', user.id).single();
+    const { data: prof } = await supabase
+      .from('profiles')
+      .select('role, bank_code, account_number, account_name, bank_name')
+      .eq('id', user.id)
+      .single();
     if (!prof || prof.role !== 'merchant') {
       return new Response(JSON.stringify({ error: 'Merchant account required' }), { status: 403, headers: cors });
     }
@@ -37,53 +41,81 @@ serve(async (req) => {
       return new Response(JSON.stringify({ error: 'No bank details on file' }), { status: 400, headers: cors });
     }
 
-    const { amount } = await req.json();
+    const body = await req.json();
+    // FIX M-6: Coerce to integer server-side
+    const amount = Math.floor(Number(body.amount));
     if (!amount || amount < MIN_WITHDRAWAL) {
-      return new Response(JSON.stringify({ error: `Minimum withdrawal is ${MIN_WITHDRAWAL} SunCoins` }), { status: 400, headers: cors });
-    }
-
-    // Check wallet balance
-    const { data: walletRow } = await supabase.from('wallets').select('balance').eq('user_id', user.id).single();
-    if (!walletRow || walletRow.balance < amount) {
-      return new Response(JSON.stringify({ error: 'Insufficient balance' }), { status: 400, headers: cors });
+      return new Response(
+        JSON.stringify({ error: `Minimum withdrawal is ${MIN_WITHDRAWAL} SunCoins` }),
+        { status: 400, headers: cors },
+      );
     }
 
     // Check for pending withdrawal
-    const { data: pending } = await supabase.from('withdrawals').select('id').eq('user_id', user.id).eq('status', 'pending').limit(1).single();
+    const { data: pending } = await supabase
+      .from('withdrawals')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('status', 'pending')
+      .limit(1)
+      .single();
     if (pending) {
       return new Response(JSON.stringify({ error: 'You already have a pending withdrawal' }), { status: 400, headers: cors });
     }
 
+    // FIX H-1: Collision-safe reference
+    const reference = `WD-${crypto.randomUUID()}`;
+
     const fee = Math.round(amount * FEE_RATE);
     const net = amount - fee;
-    const reference = `WD-${user.id.slice(0, 8)}-${Date.now()}`;
 
-    // Deduct SunCoins first (debit wallet)
-    await supabase.rpc('deduct_wallet', { p_user_id: user.id, p_amount: amount });
-
-    // Log transaction
-    await supabase.from('transactions').insert({
-      user_id: user.id,
-      type: 'withdrawal',
-      amount: -amount,
-      description: `Withdrawal to ${prof.bank_name} ${prof.account_number.slice(-4)}`,
-      reference,
+    // FIX C-1 / C-2: Atomic deduction — check error before proceeding
+    const { error: deductErr } = await supabase.rpc('deduct_wallet', {
+      p_user_id: user.id,
+      p_amount: amount,
     });
+    if (deductErr) {
+      const msg = deductErr.message ?? '';
+      const isInsufficient = msg.toLowerCase().includes('insufficient') || msg.includes('balance');
+      return new Response(
+        JSON.stringify({ error: isInsufficient ? 'Insufficient balance' : 'Wallet deduction failed' }),
+        { status: 400, headers: cors },
+      );
+    }
+
+    // FIX H-2d / L-5: Include all required schema fields; amount positive + direction debit
+    const { error: txErr } = await supabase.from('transactions').insert({
+      user_id:     user.id,
+      type:        'withdrawal',
+      amount,
+      direction:   'debit',
+      description: `Withdrawal to ${prof.bank_name} ****${prof.account_number.slice(-4)}`,
+      reference,
+      status:      'pending',
+    });
+    if (txErr) {
+      // Rollback wallet deduction if transaction record fails
+      await supabase.rpc('credit_wallet', { p_user_id: user.id, p_amount: amount });
+      throw new Error(`Transaction record failed: ${txErr.message}`);
+    }
 
     // Create withdrawal record
     const { error: wdErr } = await supabase.from('withdrawals').insert({
-      user_id: user.id,
+      user_id:        user.id,
       amount,
       fee,
-      net_amount: net,
-      bank_code: prof.bank_code,
+      net_amount:     net,
+      bank_code:      prof.bank_code,
       account_number: prof.account_number,
-      account_name: prof.account_name,
-      bank_name: prof.bank_name,
+      account_name:   prof.account_name,
+      bank_name:      prof.bank_name,
       reference,
-      status: 'pending',
+      status:         'pending',
     });
-    if (wdErr) throw wdErr;
+    if (wdErr) {
+      await supabase.rpc('credit_wallet', { p_user_id: user.id, p_amount: amount });
+      throw wdErr;
+    }
 
     // Call Flutterwave transfer API
     const flwRes = await fetch('https://api.flutterwave.com/v3/transfers', {
@@ -93,14 +125,14 @@ serve(async (req) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        account_bank: prof.bank_code,
+        account_bank:   prof.bank_code,
         account_number: prof.account_number,
-        amount: net,
-        narration: `SunPay withdrawal – ${reference}`,
-        currency: 'NGN',
+        amount:         net,
+        narration:      `SunPay withdrawal – ${reference}`,
+        currency:       'NGN',
         reference,
-        callback_url: `${SUPABASE_URL}/functions/v1/flw-transfer-webhook`,
-        meta: [{ first_name: prof.account_name, sender: 'SunPay' }],
+        callback_url:   `${SUPABASE_URL}/functions/v1/flw-transfer-webhook`,
+        meta:           [{ first_name: prof.account_name, sender: 'SunPay' }],
       }),
     });
 
@@ -109,11 +141,21 @@ serve(async (req) => {
     if (flwJson.status !== 'success') {
       // Refund on Flutterwave failure
       await supabase.rpc('credit_wallet', { p_user_id: user.id, p_amount: amount });
-      await supabase.from('withdrawals').update({ status: 'failed', notes: flwJson.message }).eq('reference', reference);
+      await supabase
+        .from('withdrawals')
+        .update({ status: 'failed', notes: flwJson.message })
+        .eq('reference', reference);
+      await supabase
+        .from('transactions')
+        .update({ status: 'failed' })
+        .eq('reference', reference);
       return new Response(JSON.stringify({ error: flwJson.message ?? 'Transfer failed' }), { status: 400, headers: cors });
     }
 
-    await supabase.from('withdrawals').update({ flw_transfer_id: String(flwJson.data?.id ?? ''), status: 'processing' }).eq('reference', reference);
+    await supabase
+      .from('withdrawals')
+      .update({ flw_transfer_id: String(flwJson.data?.id ?? ''), status: 'processing' })
+      .eq('reference', reference);
 
     return new Response(JSON.stringify({ success: true, reference, net_amount: net }), {
       headers: { ...cors, 'Content-Type': 'application/json' },

@@ -1,11 +1,12 @@
 import React, { useRef, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView,
-  ActivityIndicator, Modal, Share,
+  Modal, Share,
 } from 'react-native';
 import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon, { IconName } from '../../components/Icon';
+import { SkeletonRow } from '../../components/Skeleton';
 import { transactions, supabase } from '../../lib/api';
 
 const FILTERS = ['All', 'Car Wash', 'Airtime', 'Bills', 'Top Up'];
@@ -17,9 +18,9 @@ function txIcon(type: string): { icon: IconName; color: string } {
     case 'transfer_out': return { icon: 'arrow-up',    color: Colors.red   };
     case 'transfer_in':  return { icon: 'arrow-down',  color: Colors.green };
     case 'airtime':      return { icon: 'phone',        color: Colors.red   };
-    case 'electricity':  return { icon: 'zap',          color: Colors.red   };
+    case 'electricity':  return { icon: 'bulb',         color: Colors.red   };
     case 'cable_tv':     return { icon: 'tv',           color: Colors.red   };
-    case 'data':         return { icon: 'globe',         color: Colors.red   };
+    case 'data':         return { icon: 'sim',          color: Colors.red   };
     default:             return { icon: 'transfer',      color: Colors.gold  };
   }
 }
@@ -205,7 +206,12 @@ export default function HistoryScreen() {
         contentContainerStyle={s.scroll}
       >
         {loading ? (
-          <ActivityIndicator color={Colors.gold} style={{ marginTop: 40 }} />
+          <View style={{ paddingHorizontal: 20, gap: 10 }}>
+            <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+            <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+            <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+            <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+          </View>
         ) : grouped.length === 0 ? (
           <View style={s.emptyState}>
             <Icon name="history" size={40} color={colors.text3} />
@@ -223,7 +229,7 @@ export default function HistoryScreen() {
                   return (
                     <TouchableOpacity
                       key={tx.id}
-                      style={[s.txItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+                      style={[s.txItem, { backgroundColor: colors.card }]}
                       onPress={() => setSelectedTx(tx)}
                       activeOpacity={0.8}
                     >
@@ -260,15 +266,15 @@ const styles = (colors: typeof Colors.light) =>
     header: { paddingHorizontal: 22, paddingTop: 56, paddingBottom: 16 },
     title: { fontFamily: Fonts.lexend.extraBold, fontSize: 24, color: colors.text, letterSpacing: -0.5 },
     filterScroll: { maxHeight: 48, marginBottom: 8 },
-    filterRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 20 },
-    chip: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: Radius.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.bg3 },
-    chipActive: { backgroundColor: Colors.gold, borderColor: Colors.gold },
+    filterRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 20 },
+    chip: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: Radius.full, backgroundColor: colors.bg3 },
+    chipActive: { backgroundColor: Colors.gold },
     chipText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: colors.text2 },
     chipTextActive: { color: '#000' },
     scroll: { paddingHorizontal: 20, paddingBottom: 20 },
     groupLabel: { fontFamily: Fonts.lexend.bold, fontSize: 10, color: colors.text3, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 16, marginBottom: 8 },
-    txList: { gap: 7 },
-    txItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 14, borderRadius: Radius.lg, borderWidth: 1 },
+    txList: { gap: 10 },
+    txItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, borderRadius: 20 },
     txIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
     txInfo: { flex: 1 },
     txName: { fontFamily: Fonts.lexend.bold, fontSize: 12.5 },

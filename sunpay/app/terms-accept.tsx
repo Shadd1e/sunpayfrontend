@@ -13,42 +13,46 @@ export const TERMS_KEY = 'sunpay_terms_accepted';
 const TERMS_SECTIONS = [
   {
     title: '1. About SunPay',
-    body: 'SunPay is a closed-loop prepaid payment system operated by Sun Jade Nigeria Limited. SunPay is NOT a bank and does not offer banking services. SunPay accounts are prepaid wallets for use exclusively within the Sun Jade Nigeria Limited ecosystem.',
+    body: 'SunPay is a proprietary utility-management and automated service technology platform operated by Sun Jade Nigeria Limited, a registered technology company under the laws of the Federal Republic of Nigeria. SunPay is NOT a bank, financial institution, or mobile money operator. All underlying financial settlements, payment processing, and fiat currency storage are handled exclusively by our CBN-licensed payment gateway partners.',
   },
   {
     title: '2. SunCoins',
-    body: 'SunCoins are digital units of value used within the SunPay platform. SunCoins are NOT legal tender, currency, cryptocurrency, or any form of investment. SunCoins cannot be exchanged for cash except through authorised withdrawal channels within the platform.',
+    body: 'SunCoins are exclusive, closed-loop loyalty service vouchers with zero cash-out value. SunCoins are NOT legal tender, currency, cryptocurrency, or any form of investment. They are redeemable solely for automated vehicle grooming services at authorised Sun Jade Auto Spa locations and participating closed-network partner bays, and cannot be converted back into Naira, withdrawn to a bank account, or used as a cash substitute under any circumstance.',
   },
   {
-    title: '3. Payment Processing — Flutterwave',
-    body: 'SunPay uses Flutterwave as its third-party payment processor. In the event of a payment dispute, SunPay will facilitate resolution with Flutterwave within 24 hours. Flutterwave bears legal responsibility for payment processing errors on their platform. Sun Jade Nigeria Limited is not liable for delays or failures caused by Flutterwave\'s infrastructure.',
+    title: '3. Peer-to-Peer Transfers',
+    body: 'You may gift SunCoin balances to friends and family instantly and at zero cost. SunCoins sent this way remain strictly utility gift vouchers for vehicle washing and detailing services within the authorised Sun Jade network — they cannot be converted back into Naira, withdrawn to a bank account, or used as a cash substitute. Peer-to-peer transfers are subject to strict daily volume limits to ensure network compliance.',
   },
   {
-    title: '4. User Responsibilities',
+    title: '4. Utility Bill Payments & Digital Asset Top-Ups',
+    body: 'SunPay enables users to settle essential utility bills (electricity, cable, airtime) and top up their automated carwash balance using Naira or supported digital assets. SunPay does not hold, trade, or exchange digital currencies — all cryptographic transactions are instantly converted into fiat Naira by our SEC-compliant virtual asset gateway partners before they reach our network. Access to utility bill payments or cryptocurrency top-up channels requires mandatory Tier-2 identity verification, including binding a verified National Identification Number (NIN), in compliance with Nigerian financial guidelines.',
+  },
+  {
+    title: '5. Payment Processing & Settlement Partners',
+    body: 'SunPay routes all fiat processing, card collections, and utility liquidations through licensed financial institution APIs, including Paystack, Flutterwave, and Bitnob. In the event of a payment dispute, SunPay will facilitate resolution with the relevant gateway partner within 24 hours. Sun Jade Nigeria Limited is not liable for delays or failures caused by a payment partner\'s infrastructure.',
+  },
+  {
+    title: '6. User Responsibilities',
     body: 'You are responsible for safeguarding your account credentials, PIN, and biometric access. SunPay will never ask for your password or PIN. Any unauthorised access resulting from disclosure of your credentials is your responsibility. Report suspicious activity immediately via the support channel.',
   },
   {
-    title: '5. Merchant Services',
-    body: 'Merchants using SunPay are subject to additional verification. Merchant applications are reviewed within 3–5 business days. Sun Jade Nigeria Limited reserves the right to approve or decline any merchant application without obligation to provide reasons.',
+    title: '7. Fees & Charges',
+    body: 'SunPay may charge transaction fees on certain operations. All fees are disclosed before a transaction is confirmed, and shown at the point of transaction for top-ups and other chargeable operations.',
   },
   {
-    title: '6. Fees & Charges',
-    body: 'SunPay may charge transaction fees on certain operations. All fees are disclosed before a transaction is confirmed. Top-up and withdrawal fees, if any, will be shown at the point of transaction.',
+    title: '8. Account Termination',
+    body: 'Sun Jade Nigeria Limited reserves the right to suspend or terminate any account that violates these terms, is found to be engaged in fraudulent activity, or whose owner requests closure. Remaining SunCoins in a terminated account may be forfeited, consistent with their status as zero-cash-value service vouchers.',
   },
   {
-    title: '7. Account Termination',
-    body: 'Sun Jade Nigeria Limited reserves the right to suspend or terminate any account that violates these terms, is found to be engaged in fraudulent activity, or whose owner requests closure. Remaining SunCoins in a terminated account may be forfeited.',
+    title: '9. Limitation of Liability',
+    body: 'Sun Jade Nigeria Limited\'s liability to any user is limited to the service value of SunCoins in their wallet at the time of a dispute. We are not liable for indirect, incidental, or consequential damages arising from use of the SunPay platform.',
   },
   {
-    title: '8. Limitation of Liability',
-    body: 'Sun Jade Nigeria Limited\'s liability to any user is limited to the value of SunCoins in their wallet at the time of a dispute. We are not liable for indirect, incidental, or consequential damages arising from use of the SunPay platform.',
+    title: '10. Privacy',
+    body: 'We collect and process your personal data, including NIN where applicable, in accordance with applicable Nigerian data protection laws. Your data is used solely to provide SunPay services and will not be sold to third parties without your consent.',
   },
   {
-    title: '9. Privacy',
-    body: 'We collect and process your personal data in accordance with applicable Nigerian data protection laws. Your data is used solely to provide SunPay services and will not be sold to third parties without your consent.',
-  },
-  {
-    title: '10. Governing Law',
+    title: '11. Governing Law',
     body: 'These terms are governed by the laws of the Federal Republic of Nigeria. Any disputes shall be resolved in the appropriate courts of Lagos State, Nigeria.',
   },
 ];

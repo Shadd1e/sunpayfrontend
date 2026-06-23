@@ -35,7 +35,7 @@ export default function NotificationsScreen() {
 
       <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false}>
         {NOTIFS.map(n => (
-          <View key={n.key} style={[s.row, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View key={n.key} style={[s.row, { backgroundColor: colors.card }]}>
             <View style={[s.iconWrap, { backgroundColor: colors.bg3 }]}>
               <Icon name={n.icon} size={16} color={Colors.gold} />
             </View>
@@ -62,7 +62,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   backBtn: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.bg3, alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: Fonts.lexend.extraBold, fontSize: 17, color: colors.text },
   scroll: { paddingHorizontal: 20, paddingBottom: 40, gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, borderWidth: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg },
   iconWrap: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   rowText: { flex: 1 },
   rowTitle: { fontFamily: Fonts.lexend.bold, fontSize: 13 },

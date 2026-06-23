@@ -1,268 +1,248 @@
-import { useRef, useEffect, useState } from 'react';
+/**
+ * app/(tabs)/services.tsx  — Services Hub
+ *
+ * Four service launcher cards + recent transactions per service.
+ * Tapping a card navigates to the dedicated full screen for that service.
+ * Deep-link param `service` routes directly to that screen on arrival.
+ */
+import { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView,
-  TextInput, ActivityIndicator, Alert,
+  View, Text, StyleSheet, TouchableOpacity, ScrollView,
+  Animated,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Colors, Fonts, Radius } from '../../constants/theme';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
+import { useEntrance, useStaggeredEntrance, usePressScale } from '../../hooks/useEntrance';
 import Icon, { IconName } from '../../components/Icon';
-import { bills, wallet } from '../../lib/api';
-import { logger } from '../../lib/logger';
+import { SkeletonRow } from '../../components/Skeleton';
+import { wallet, supabase } from '../../lib/api';
 
-const SERVICES: { icon: IconName; name: string; sub: string }[] = [
-  { icon: 'phone', name: 'Airtime',     sub: 'All networks'           },
-  { icon: 'zap',   name: 'Electricity', sub: 'EKEDC, IKEDC & more'   },
-  { icon: 'tv',    name: 'Cable TV',    sub: 'DSTV, GOtv, Startimes'  },
-  { icon: 'globe', name: 'Mobile Data', sub: 'Data bundles'           },
+// ─── Service definitions ─────────────────────────────────────────────────────
+type ServiceKey = 'airtime' | 'electricity' | 'cable' | 'data';
+
+const SERVICES: {
+  key: ServiceKey;
+  icon: IconName;
+  label: string;
+  sub: string;
+  accent: string;
+  route: string;
+}[] = [
+  { key: 'airtime',     icon: 'phone', label: 'Airtime',     sub: 'All networks',          accent: '#FFCC00', route: '/services/airtime'      },
+  { key: 'electricity', icon: 'bulb',  label: 'Electricity', sub: 'EKEDC, IKEDC & more',  accent: '#F5A623', route: '/services/electricity'  },
+  { key: 'cable',       icon: 'tv',    label: 'Cable TV',    sub: 'DSTV, GOtv, Startimes', accent: '#3498DB', route: '/services/cable'        },
+  { key: 'data',        icon: 'sim',   label: 'Data',        sub: 'All networks',          accent: '#2ECC71', route: '/services/data'         },
 ];
 
-const NETWORKS = ['MTN', 'Airtel', 'Glo', '9Mobile'];
-
-const SERVICE_ID: Record<string, string> = {
-  MTN:     'mtn-airtime',
-  Airtel:  'airtel-airtime',
-  Glo:     'glo-airtime',
-  '9Mobile': 'etisalat-airtime',
+// Map Supabase tx_type to service key for recent activity
+const TX_TYPE_MAP: Record<string, ServiceKey> = {
+  airtime:        'airtime',
+  electricity:    'electricity',
+  cable_tv:       'cable',
+  mobile_data:    'data',
+  data:           'data',
 };
 
-const AIRTIME_FAVOURITES_KEY = 'sunpay_airtime_favourites';
-const MAX_FAVOURITES = 5;
+type RecentTx = { id: string; description: string; amount: number; created_at: string; tx_type: string };
 
-export default function ServicesScreen() {
+// ─── Service card with press-scale ────────────────────────────────────────────
+function ServiceCard({ svc, delay, onPress }: {
+  svc: typeof SERVICES[0];
+  delay: number;
+  onPress: () => void;
+}) {
   const { colors } = useTheme();
-  const [network, setNetwork] = useState('MTN');
-  const [phone, setPhone]     = useState('');
-  const [amount, setAmount]   = useState('');
-  const [loading, setLoading] = useState(false);
-  const [balance, setBalance] = useState<number | null>(null);
-  const [successMsg, setSuccessMsg] = useState('');
-  const [errorMsg, setErrorMsg]   = useState('');
-  const [savedNumbers, setSavedNumbers] = useState<string[]>([]);
-
-  const fadeAnim  = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(20)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(fadeAnim,  { toValue: 1, duration: 400, useNativeDriver: true }),
-      Animated.spring(slideAnim, { toValue: 0, tension: 40, friction: 7, useNativeDriver: true }),
-    ]).start();
-
-    wallet.get().then(({ data }) => {
-      if (data) setBalance(data.balance);
-    }).catch(() => {});
-
-    loadSavedNumbers();
-  }, []);
-
-  async function loadSavedNumbers() {
-    const raw = await AsyncStorage.getItem(AIRTIME_FAVOURITES_KEY);
-    setSavedNumbers(raw ? JSON.parse(raw) : []);
-  }
-
-  async function saveNumber(num: string) {
-    if (!num.trim() || savedNumbers.includes(num)) return;
-    const next = [num, ...savedNumbers].slice(0, MAX_FAVOURITES);
-    setSavedNumbers(next);
-    await AsyncStorage.setItem(AIRTIME_FAVOURITES_KEY, JSON.stringify(next));
-  }
-
-  async function removeNumber(num: string) {
-    const next = savedNumbers.filter(n => n !== num);
-    setSavedNumbers(next);
-    await AsyncStorage.setItem(AIRTIME_FAVOURITES_KEY, JSON.stringify(next));
-  }
-
-  const handleBuyAirtime = async () => {
-    if (!phone.trim()) { setErrorMsg('Please enter a phone number.'); return; }
-    const amt = parseInt(amount.replace(/[^0-9]/g, ''), 10);
-    if (!amt || amt < 50) { setErrorMsg('Please enter a valid amount (minimum ₦50).'); return; }
-    setLoading(true);
-    setErrorMsg('');
-    setSuccessMsg('');
-    logger.transaction('Airtime purchase initiated', { network, phone: phone.trim(), amount: amt });
-    try {
-      const result = await bills.buyAirtime(SERVICE_ID[network], phone.trim(), amt);
-      if (result?.error || result?.status === 'error') {
-        const msg = result?.message ?? '';
-        if (msg.toLowerCase().includes('balance') || msg.toLowerCase().includes('insufficient')) {
-          setErrorMsg("You don't have enough SunCoins for this.");
-        } else {
-          setErrorMsg('Something went wrong. Please try again.');
-        }
-        logger.error('Airtime purchase failed', msg);
-      } else {
-        const ref = result?.reference ?? result?.data?.reference ?? '';
-        setSuccessMsg(`Airtime sent successfully!${ref ? ` Ref: ${ref}` : ''}`);
-        logger.transaction('Airtime purchase successful', { ref });
-        const pnum = phone.trim();
-        setPhone('');
-        setAmount('');
-        const { data } = await wallet.get();
-        if (data) setBalance(data.balance);
-
-        // Prompt to save number
-        if (!savedNumbers.includes(pnum) && savedNumbers.length < MAX_FAVOURITES) {
-          Alert.alert(
-            'Save Number?',
-            `Save ${pnum} for quick access?`,
-            [
-              { text: 'Skip', style: 'cancel' },
-              { text: 'Save', onPress: () => saveNumber(pnum) },
-            ]
-          );
-        }
-      }
-    } catch (_) {
-      setErrorMsg('Something went wrong. Please try again.');
-    }
-    setLoading(false);
-  };
-
-  const s = styles(colors);
-  const balDisplay = balance !== null ? balance.toLocaleString('en-NG') : '—';
+  const { scale, onPressIn, onPressOut } = usePressScale(0.94);
+  const { style: entranceStyle } = useEntrance({ delay, fromY: 20, fromScale: 0.94 });
 
   return (
-    <View style={s.root}>
-      <View style={s.header}>
-        <Text style={s.title}>Services</Text>
-      </View>
+    <Animated.View style={[{ width: '48%' }, entranceStyle]}>
+      <Animated.View style={{ transform: [{ scale }] }}>
+        <TouchableOpacity
+          style={[s.serviceCard, { backgroundColor: colors.card }]}
+          onPress={onPress}
+          onPressIn={onPressIn}
+          onPressOut={onPressOut}
+          activeOpacity={1}
+        >
+          <View style={[s.serviceIconWrap, { backgroundColor: svc.accent + '18' }]}>
+            <Icon name={svc.icon} size={22} color={svc.accent} />
+          </View>
+          <Text style={[s.serviceName, { color: colors.text }]}>{svc.label}</Text>
+          <Text style={[s.serviceSub, { color: colors.text3 }]}>{svc.sub}</Text>
+          <View style={[s.serviceArrow, { backgroundColor: svc.accent + '18' }]}>
+            <Icon name="chevron-right" size={12} color={svc.accent} strokeWidth={2.5} />
+          </View>
+        </TouchableOpacity>
+      </Animated.View>
+    </Animated.View>
+  );
+}
 
-      <Animated.ScrollView
-        style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
+// ─── Main screen ─────────────────────────────────────────────────────────────
+export default function ServicesHub() {
+  const { colors }  = useTheme();
+  const router      = useRouter();
+  const { service: deepLink } = useLocalSearchParams<{ service?: string }>();
+
+  const [balance, setBalance]     = useState<number | null>(null);
+  const [recentTxs, setRecentTxs] = useState<RecentTx[]>([]);
+  const [txLoading, setTxLoading] = useState(true);
+
+  const { style: headerStyle } = useEntrance({ fromY: -16, fromScale: 1 });
+
+  // Deep-link: go straight to service screen if param present
+  useEffect(() => {
+    const key = deepLink as ServiceKey | undefined;
+    const svc = SERVICES.find(s => s.key === key);
+    if (svc) router.push(svc.route as any);
+  }, [deepLink]);
+
+  useEffect(() => {
+    wallet.get().then(({ data }) => { if (data) setBalance(data.balance); }).catch(() => {});
+    loadRecent();
+  }, []);
+
+  async function loadRecent() {
+    setTxLoading(true);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data } = await supabase
+        .from('transactions')
+        .select('id, description, amount, created_at, tx_type')
+        .eq('user_id', user.id)
+        .in('tx_type', ['airtime', 'electricity', 'cable_tv', 'mobile_data', 'data'])
+        .order('created_at', { ascending: false })
+        .limit(6);
+      if (data) setRecentTxs(data);
+    } catch {}
+    setTxLoading(false);
+  }
+
+  function navigate(svc: typeof SERVICES[0]) {
+    router.push(svc.route as any);
+  }
+
+  const txStagger = useStaggeredEntrance(recentTxs.length, 280);
+
+  return (
+    <View style={[s.root, { backgroundColor: colors.bg }]}>
+      <Animated.View style={[s.header, headerStyle]}>
+        <Text style={[s.title, { color: colors.text }]}>Services</Text>
+        {balance !== null && (
+          <View style={[s.balPill, { backgroundColor: colors.bg3 }]}>
+            <Text style={[s.balPillText, { color: Colors.gold }]}>
+              {balance.toLocaleString('en-NG')} SC
+            </Text>
+          </View>
+        )}
+      </Animated.View>
+
+      <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={s.scroll}
       >
+        {/* ── Service launcher grid ── */}
         <View style={s.grid}>
-          {SERVICES.map(sv => (
-            <TouchableOpacity
-              key={sv.name}
-              style={[s.serviceCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-              activeOpacity={0.8}
-            >
-              <View style={[s.serviceIconWrap, { backgroundColor: Colors.goldDim }]}>
-                <Icon name={sv.icon} size={22} color={Colors.gold} />
-              </View>
-              <Text style={[s.serviceName, { color: colors.text }]}>{sv.name}</Text>
-              <Text style={[s.serviceSub,  { color: colors.text3 }]}>{sv.sub}</Text>
-            </TouchableOpacity>
+          {SERVICES.map((svc, i) => (
+            <ServiceCard
+              key={svc.key}
+              svc={svc}
+              delay={i * 55}
+              onPress={() => navigate(svc)}
+            />
           ))}
         </View>
 
-        <Text style={[s.sectionTitle, { color: colors.text }]}>Buy Airtime</Text>
+        {/* ── Recent activity ── */}
+        <Text style={[s.sectionTitle, { color: colors.text }]}>Recent Activity</Text>
 
-        <View style={s.networkRow}>
-          {NETWORKS.map(n => (
-            <TouchableOpacity
-              key={n}
-              style={[
-                s.networkChip,
-                { backgroundColor: colors.bg3, borderColor: colors.border },
-                network === n && { borderColor: Colors.gold, backgroundColor: Colors.goldDim },
-              ]}
-              onPress={() => setNetwork(n)}
-              activeOpacity={0.7}
-            >
-              <Text style={[s.networkText, { color: network === n ? Colors.gold : colors.text2 }]}>{n}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Saved number chips */}
-        {savedNumbers.length > 0 && (
-          <View style={s.savedRow}>
-            {savedNumbers.map(num => (
-              <TouchableOpacity
-                key={num}
-                style={[s.savedChip, { backgroundColor: colors.bg3, borderColor: colors.border }]}
-                onPress={() => setPhone(num)}
-                onLongPress={() => {
-                  Alert.alert('Remove', `Remove ${num}?`, [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: 'Remove', style: 'destructive', onPress: () => removeNumber(num) },
-                  ]);
-                }}
-                activeOpacity={0.7}
-              >
-                <Text style={[s.savedChipText, { color: colors.text2 }]}>{num}</Text>
-              </TouchableOpacity>
+        {txLoading && (
+          <View style={{ gap: 10 }}>
+            {[0,1,2].map(i => (
+              <SkeletonRow key={i} style={{ backgroundColor: colors.card, borderRadius: Radius.lg, padding: 14 }} />
             ))}
           </View>
         )}
 
-        <View style={s.fieldWrap}>
-          <Text style={[s.label, { color: colors.text3 }]}>PHONE NUMBER</Text>
-          <TextInput
-            style={[s.input, { backgroundColor: colors.bg3, borderColor: colors.border, color: colors.text }]}
-            value={phone} onChangeText={setPhone}
-            placeholder="080 0000 0000" placeholderTextColor={colors.text3}
-            keyboardType="phone-pad"
-          />
-        </View>
-
-        <View style={s.fieldWrap}>
-          <Text style={[s.label, { color: colors.text3 }]}>AMOUNT</Text>
-          <TextInput
-            style={[s.input, { backgroundColor: colors.bg3, borderColor: colors.border, color: colors.text }]}
-            value={amount} onChangeText={setAmount}
-            placeholder="₦500" placeholderTextColor={colors.text3}
-            keyboardType="numeric"
-          />
-        </View>
-
-        <Text style={[s.balNote, { color: colors.text3 }]}>
-          Sun Balance: <Text style={{ color: Colors.gold, fontFamily: Fonts.lexend.bold }}>{balDisplay} SunCoins</Text>
-        </Text>
-
-        {errorMsg ? (
-          <View style={s.msgRow}>
-            <Icon name="alert" size={13} color={Colors.red} />
-            <Text style={[s.msgText, { color: Colors.red }]}>{errorMsg}</Text>
+        {!txLoading && recentTxs.length === 0 && (
+          <View style={[s.emptyBox, { backgroundColor: colors.card }]}>
+            <Icon name="history" size={22} color={colors.text3} />
+            <Text style={[s.emptyText, { color: colors.text3 }]}>No service transactions yet</Text>
           </View>
-        ) : null}
+        )}
 
-        {successMsg ? (
-          <View style={[s.msgRow, { backgroundColor: Colors.green + '14', borderColor: Colors.green + '40', borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 12, paddingVertical: 10 }]}>
-            <Icon name="check" size={13} color={Colors.green} />
-            <Text style={[s.msgText, { color: Colors.green }]}>{successMsg}</Text>
-          </View>
-        ) : null}
+        {!txLoading && recentTxs.map((tx, i) => {
+          const svcKey = TX_TYPE_MAP[tx.tx_type];
+          const svc    = SERVICES.find(s => s.key === svcKey);
+          const date   = new Date(tx.created_at);
+          const dateStr = date.toLocaleDateString('en-NG', { day: 'numeric', month: 'short' });
+          const timeStr = date.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
 
-        <TouchableOpacity style={[s.btnPrimary, { opacity: loading ? 0.7 : 1 }]} onPress={handleBuyAirtime} activeOpacity={0.85} disabled={loading}>
-          {loading
-            ? <ActivityIndicator color="#000" />
-            : <Text style={s.btnText}>Buy Airtime</Text>
-          }
-        </TouchableOpacity>
-      </Animated.ScrollView>
+          return (
+            <Animated.View key={tx.id} style={[txStagger[i], { marginBottom: 10 }]}>
+              <TouchableOpacity
+                style={[s.txRow, { backgroundColor: colors.card }]}
+                onPress={() => svc && navigate(svc)}
+                activeOpacity={0.75}
+              >
+                <View style={[s.txIconWrap, { backgroundColor: (svc?.accent ?? Colors.gold) + '18' }]}>
+                  <Icon name={(svc?.icon ?? 'star') as IconName} size={17} color={svc?.accent ?? Colors.gold} />
+                </View>
+                <View style={s.txMid}>
+                  <Text style={[s.txDesc, { color: colors.text }]} numberOfLines={1}>{tx.description}</Text>
+                  <Text style={[s.txDate, { color: colors.text3 }]}>{dateStr} · {timeStr}</Text>
+                </View>
+                <Text style={[s.txAmt, { color: Colors.red }]}>
+                  -₦{tx.amount.toLocaleString('en-NG')}
+                </Text>
+              </TouchableOpacity>
+            </Animated.View>
+          );
+        })}
+
+      </ScrollView>
     </View>
   );
 }
 
-const styles = (colors: typeof Colors.light) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  header: { paddingHorizontal: 22, paddingTop: 56, paddingBottom: 16 },
-  title: { fontFamily: Fonts.lexend.extraBold, fontSize: 24, color: colors.text, letterSpacing: -0.5 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 20 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 28 },
-  serviceCard: { width: '47%', padding: 18, borderRadius: 20, borderWidth: 1 },
-  serviceIconWrap: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  serviceName: { fontFamily: Fonts.lexend.extraBold, fontSize: 12.5 },
-  serviceSub:  { fontFamily: Fonts.lexend.regular,   fontSize: 10.5, marginTop: 3 },
-  sectionTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, marginBottom: 13 },
-  networkRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  networkChip: { flex: 1, paddingVertical: 10, borderRadius: 11, borderWidth: 1, alignItems: 'center' },
-  networkText: { fontFamily: Fonts.lexend.extraBold, fontSize: 11 },
-  savedRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  savedChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: Radius.full, borderWidth: 1 },
-  savedChipText: { fontFamily: Fonts.lexend.bold, fontSize: 11 },
-  fieldWrap: { marginBottom: 13 },
-  label: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 7 },
-  input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14 },
-  balNote: { fontFamily: Fonts.lexend.semiBold, fontSize: 11.5, marginBottom: 15 },
-  msgRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 },
-  msgText: { fontFamily: Fonts.lexend.semiBold, fontSize: 12, flex: 1 },
-  btnPrimary: { backgroundColor: Colors.gold, borderRadius: Radius.lg, paddingVertical: 18, alignItems: 'center', shadowColor: Colors.gold, shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.35, shadowRadius: 16, elevation: 8 },
-  btnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 15, color: '#000' },
+// ─── Styles ──────────────────────────────────────────────────────────────────
+const s = StyleSheet.create({
+  root:   { flex: 1 },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 22, paddingTop: 56, paddingBottom: 20,
+  },
+  title:       { fontFamily: Fonts.lexend.extraBold, fontSize: 24, letterSpacing: -0.5 },
+  balPill:     { borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6 },
+  balPillText: { fontFamily: Fonts.lexend.bold, fontSize: 11 },
+
+  scroll: { paddingHorizontal: 20, paddingBottom: 52 },
+
+  // Service cards
+  grid:         { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 32 },
+  serviceCard:  { borderRadius: 22, padding: 18, position: 'relative', overflow: 'hidden' },
+  serviceIconWrap: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
+  serviceName:  { fontFamily: Fonts.lexend.extraBold, fontSize: 14, marginBottom: 3 },
+  serviceSub:   { fontFamily: Fonts.lexend.regular, fontSize: 10.5 },
+  serviceArrow: {
+    position: 'absolute', top: 14, right: 14,
+    width: 24, height: 24, borderRadius: 8,
+    alignItems: 'center', justifyContent: 'center',
+  },
+
+  // Recent activity
+  sectionTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, marginBottom: 14, letterSpacing: -0.3 },
+
+  txRow:     { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: Radius.lg, padding: 14 },
+  txIconWrap:{ width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  txMid:     { flex: 1, gap: 3 },
+  txDesc:    { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
+  txDate:    { fontFamily: Fonts.lexend.regular, fontSize: 11 },
+  txAmt:     { fontFamily: Fonts.lexend.bold, fontSize: 13 },
+
+  emptyBox:  { borderRadius: Radius.lg, padding: 28, alignItems: 'center', gap: 10 },
+  emptyText: { fontFamily: Fonts.lexend.regular, fontSize: 13 },
 });

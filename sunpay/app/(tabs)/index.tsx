@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView,
-  ActivityIndicator, Modal,
+  Modal,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon, { IconName } from '../../components/Icon';
+import Skeleton, { SkeletonRow } from '../../components/Skeleton';
 import { wallet, profile, transactions, supabase } from '../../lib/api';
 import GlowOrb from '../../components/GlowOrb';
 
@@ -32,15 +33,15 @@ const ONBOARDING_STEPS = [
   {
     icon: 'qr' as IconName,
     title: 'Scan & Pay via QR',
-    body: 'Scan any merchant QR code to send SunCoins instantly. No cash needed.',
+    body: 'Scan any Sun Jade outlet QR code to pay with SunCoins instantly. No cash needed.',
   },
 ];
 
 const QUICK = [
-  { icon: 'phone'   as const, label: 'Airtime',     route: '/(tabs)/services' },
-  { icon: 'zap'     as const, label: 'Electricity', route: '/(tabs)/services' },
-  { icon: 'nfc'     as const, label: 'NFC Card',    route: '/(tabs)/card'     },
-  { icon: 'globe'   as const, label: 'Data',        route: '/(tabs)/services' },
+  { icon: 'phone'   as const, label: 'Airtime',     route: '/services/airtime'      },
+  { icon: 'bulb'    as const, label: 'Electricity', route: '/services/electricity'  },
+  { icon: 'nfc'     as const, label: 'NFC Card',    route: '/(tabs)/card'           },
+  { icon: 'sim'     as const, label: 'Data',        route: '/services/data'         },
 ];
 
 function txIcon(type: string): { icon: IconName; color: string } {
@@ -50,9 +51,9 @@ function txIcon(type: string): { icon: IconName; color: string } {
     case 'transfer_out': return { icon: 'arrow-up',    color: Colors.red   };
     case 'transfer_in':  return { icon: 'arrow-down',  color: Colors.green };
     case 'airtime':      return { icon: 'phone',        color: Colors.red   };
-    case 'electricity':  return { icon: 'zap',          color: Colors.red   };
+    case 'electricity':  return { icon: 'bulb',         color: Colors.red   };
     case 'cable_tv':     return { icon: 'tv',           color: Colors.red   };
-    case 'data':         return { icon: 'globe',         color: Colors.red   };
+    case 'data':         return { icon: 'sim',          color: Colors.red   };
     default:             return { icon: 'transfer',      color: Colors.gold  };
   }
 }
@@ -238,7 +239,6 @@ export default function DashboardScreen() {
         </View>
         <TouchableOpacity style={s.notifBtn} activeOpacity={0.7}>
           <Icon name="bell" size={20} color={colors.text} />
-          <View style={s.notifDot} />
         </TouchableOpacity>
       </Animated.View>
 
@@ -248,7 +248,7 @@ export default function DashboardScreen() {
           <View style={[s.balanceCard, { backgroundColor: colors.card }]}>
             <Text style={s.balLabel}>Sun Balance</Text>
             {loading ? (
-              <ActivityIndicator color={Colors.gold} style={{ marginVertical: 8 }} />
+              <Skeleton width={130} height={26} radius={7} style={{ marginVertical: 5 }} />
             ) : (
               <Text style={s.balAmount}>
                 <Text style={s.balCurrency}>₦</Text>{balDisplay}
@@ -281,7 +281,7 @@ export default function DashboardScreen() {
           {QUICK.map(q => (
             <TouchableOpacity
               key={q.label}
-              style={[s.quickItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+              style={[s.quickItem, { backgroundColor: colors.card }]}
               onPress={() => router.push(q.route as any)}
               activeOpacity={0.8}
             >
@@ -303,7 +303,11 @@ export default function DashboardScreen() {
 
         <Animated.View style={[s.txList, { opacity: listAnim }]}>
           {loading ? (
-            <ActivityIndicator color={Colors.gold} style={{ marginTop: 16 }} />
+            <>
+              <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+              <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+              <View style={[s.txItem, { backgroundColor: colors.card }]}><SkeletonRow /></View>
+            </>
           ) : recentTx.length === 0 ? (
             <View style={s.emptyState}>
               <Icon name="history" size={32} color={colors.text3} />
@@ -316,7 +320,7 @@ export default function DashboardScreen() {
               return (
                 <TouchableOpacity
                   key={tx.id}
-                  style={[s.txItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+                  style={[s.txItem, { backgroundColor: colors.card }]}
                   activeOpacity={0.8}
                 >
                   <View style={[s.txIcon, { backgroundColor: color + '18' }]}>
@@ -346,13 +350,13 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   notifDot: { position: 'absolute', top: 8, right: 8, width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.gold },
   scroll: { paddingBottom: 20 },
   balanceRow: { flexDirection: 'row', gap: 12, marginHorizontal: 20, marginBottom: 14 },
-  balanceCard: { flex: 1, borderRadius: Radius.xl, padding: 20, ...Shadow.gold },
+  balanceCard: { flex: 1, borderRadius: 22, padding: 24, ...Shadow.gold },
   balLabel: { fontFamily: Fonts.lexend.semiBold, fontSize: 11, color: Colors.gold, letterSpacing: 0.5, marginBottom: 6 },
   balAmount: { fontFamily: Fonts.lexend.extraBold, fontSize: 28, color: colors.text, letterSpacing: -1 },
   balCurrency: { fontSize: 18, color: Colors.gold },
   balDecimal: { fontSize: 16, color: colors.text2 },
   balEquiv: { fontFamily: Fonts.lexend.regular, fontSize: 10, marginTop: 6 },
-  qrPanel: { width: 70, borderRadius: Radius.xl, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  qrPanel: { width: 70, borderRadius: 22, alignItems: 'center', justifyContent: 'center', gap: 6 },
   qrLabel: { fontFamily: Fonts.lexend.bold, fontSize: 9, color: Colors.gold, textAlign: 'center', letterSpacing: 0.5 },
   dualRow: { flexDirection: 'row', gap: 10, marginHorizontal: 20, marginBottom: 24 },
   pill: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: Radius.full },
@@ -363,12 +367,12 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 22, marginBottom: 12 },
   sectionTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, letterSpacing: -0.1, paddingHorizontal: 22, marginBottom: 12 },
   seeAll: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: Colors.gold },
-  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 20, marginBottom: 28 },
-  quickItem: { width: '22%', aspectRatio: 1, borderRadius: Radius.lg, borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingHorizontal: 20, marginBottom: 28 },
+  quickItem: { width: '22%', aspectRatio: 1, borderRadius: 20, alignItems: 'center', justifyContent: 'center', gap: 6 },
   quickIconWrap: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   quickLabel: { fontFamily: Fonts.lexend.semiBold, fontSize: 9, textAlign: 'center' },
-  txList: { paddingHorizontal: 20, gap: 8 },
-  txItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 14, borderRadius: Radius.lg, borderWidth: 1 },
+  txList: { paddingHorizontal: 20, gap: 10 },
+  txItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, borderRadius: 20 },
   txIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   txInfo: { flex: 1 },
   txName: { fontFamily: Fonts.lexend.bold, fontSize: 12.5 },
