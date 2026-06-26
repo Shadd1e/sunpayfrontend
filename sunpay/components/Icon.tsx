@@ -12,7 +12,7 @@ type IconProps = {
 
 export type IconName =
   | 'home' | 'history' | 'services' | 'card' | 'profile'
-  | 'bell' | 'chevron-right' | 'chevron-left' | 'x'
+  | 'bell' | 'chevron-right' | 'chevron-left' | 'chevron-down' | 'x'
   | 'arrow-up' | 'arrow-down' | 'arrow-left' | 'transfer'
   | 'phone' | 'zap' | 'tv' | 'globe'
   | 'wifi' | 'lock' | 'unlock' | 'eye' | 'eye-off'
@@ -74,6 +74,11 @@ export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.
     'chevron-left': (
       <Svg width={size} height={size} viewBox="0 0 24 24">
         <Polyline {...p} points="15 18 9 12 15 6" />
+      </Svg>
+    ),
+    'chevron-down': (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Polyline {...p} points="6 9 12 15 18 9" />
       </Svg>
     ),
     x: (
