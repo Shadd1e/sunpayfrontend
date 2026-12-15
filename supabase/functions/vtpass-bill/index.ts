@@ -1,155 +1,73 @@
-import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { assertCanTransact, securityDeniedResponse } from '../_shared/security.ts';
+import { vtpassPurchase } from '../_shared/vtpass.ts';
+import { logStep, withErrorCapture } from '../_shared/log.ts';
 
-const SUPABASE_URL      = Deno.env.get('SUPABASE_URL') ?? '';
-const SERVICE_ROLE_KEY  = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-const VTPASS_API_KEY    = Deno.env.get('VTPASS_API_KEY') ?? '';
-const VTPASS_PUBLIC_KEY = Deno.env.get('VTPASS_PUBLIC_KEY') ?? '';
-const VTPASS_SECRET_KEY = Deno.env.get('VTPASS_SECRET_KEY') ?? '';
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const VTPASS_BASE = Deno.env.get('VTPASS_BASE_URL') ?? 'https://vtpass.com/api';
+const VTPASS_USER = Deno.env.get('VTPASS_USERNAME')!;
+const VTPASS_PASS = Deno.env.get('VTPASS_PASSWORD')!;
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+const auth = () => 'Basic ' + btoa(`${VTPASS_USER}:${VTPASS_PASS}`);
 
-const VTPASS_BASE = Deno.env.get('VTPASS_ENV') === 'live'
-  ? 'https://api-service.vtpass.com/api'
-  : 'https://sandbox.vtpass.com/api';
-
-const vtpassHeaders = {
-  'api-key':    VTPASS_API_KEY,
-  'public-key': VTPASS_PUBLIC_KEY,
-  'secret-key': VTPASS_SECRET_KEY,
-  'Content-Type': 'application/json',
-};
-
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
-
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   const authHeader = req.headers.get('Authorization');
-  if (!authHeader) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: cors });
+  if (!authHeader) return json({ error: 'Unauthorized' }, 401);
+  const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { global: { headers: { Authorization: authHeader } } });
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  const { data: { user }, error: authError } = await userClient.auth.getUser();
+  if (authError || !user) return json({ error: 'Unauthorized' }, 401);
+  let body: any; try { body = await req.json(); } catch { return json({ error: 'Invalid JSON' }, 400); }
 
-  const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
-  const userClient = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
-    global: { headers: { Authorization: authHeader } },
-  });
-
-  try {
-    const { data: { user }, error: authErr } = await userClient.auth.getUser();
-    if (authErr || !user) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: cors });
-
-    const body = await req.json();
-    const { action, service_id, phone, amount, billersCode, variation_code } = body;
-
-    // ── GET VARIATIONS ───────────────────────────────────────────────────────
-    if (action === 'get-variations') {
-      if (!service_id) {
-        return new Response(JSON.stringify({ error: 'service_id required' }), { status: 400, headers: cors });
-      }
-      const vRes = await fetch(`${VTPASS_BASE}/service-variations?serviceID=${service_id}`, {
-        headers: vtpassHeaders,
-      });
-      const vJson = await vRes.json();
-      return new Response(JSON.stringify(vJson), {
-        headers: { ...cors, 'Content-Type': 'application/json' },
-      });
-    }
-
-    // ── PAY ──────────────────────────────────────────────────────────────────
-    const coins = Math.floor(Number(amount));
-    if (!service_id || !phone || !coins || coins <= 0) {
-      return new Response(JSON.stringify({ error: 'service_id, phone, and amount required' }), {
-        status: 400, headers: cors,
-      });
-    }
-
-    // Atomic deduction — raises exception on insufficient balance
-    const { error: deductErr } = await supabase.rpc('deduct_wallet', {
-      p_user_id: user.id,
-      p_amount: coins,
-    });
-    if (deductErr) {
-      const msg = deductErr.message ?? '';
-      const isInsufficient = msg.toLowerCase().includes('insufficient') || msg.includes('balance');
-      return new Response(
-        JSON.stringify({ error: isInsufficient ? 'Insufficient balance' : 'Wallet deduction failed' }),
-        { status: 400, headers: cors },
-      );
-    }
-
-    // Collision-safe reference
-    const reference = `VTP-${crypto.randomUUID()}`;
-
-    const vtpassRes = await fetch(`${VTPASS_BASE}/pay`, {
-      method: 'POST',
-      headers: vtpassHeaders,
-      body: JSON.stringify({
-        request_id: reference,
-        serviceID: service_id,
-        phone,
-        amount: coins,
-        ...(billersCode    ? { billersCode }    : {}),
-        ...(variation_code ? { variation_code } : {}),
-      }),
-    });
-
-    const vtpassJson = await vtpassRes.json();
-
-    const delivered =
-      vtpassJson.code === '000' ||
-      vtpassJson.content?.transactions?.status === 'delivered';
-
-    if (!delivered) {
-      // VTPass failed — refund immediately
-      await supabase.rpc('credit_wallet', { p_user_id: user.id, p_amount: coins });
-      return new Response(
-        JSON.stringify({ error: vtpassJson.response_description ?? 'Payment failed. Your balance has been refunded.' }),
-        { status: 400, headers: cors },
-      );
-    }
-
-    // Map service_id to tx_type enum
-    const txType = service_id.includes('airtime')
-      ? 'airtime'
-      : service_id.includes('electric')
-      ? 'electricity'
-      : service_id.includes('dstv') || service_id.includes('gotv') || service_id.includes('startimes')
-      ? 'cable_tv'
-      : 'data';
-
-    // Fetch current balance (already deducted) to derive balance_before
-    const { data: walletAfter } = await supabase
-      .from('wallets')
-      .select('balance')
-      .eq('user_id', user.id)
-      .single();
-
-    const balanceAfter  = walletAfter?.balance ?? 0;
-    const balanceBefore = balanceAfter + coins;
-
-    const { error: txErr } = await supabase.from('transactions').insert({
-      user_id:        user.id,
-      type:           txType,
-      amount:         coins,
-      direction:      'debit',
-      balance_before: balanceBefore,
-      balance_after:  balanceAfter,
-      reference,
-      note:           `${service_id} — ${phone}`,
-      status:         'success',
-    });
-
-    if (txErr) {
-      console.error('[vtpass-bill] transaction insert error:', txErr.message);
-    }
-
-    return new Response(JSON.stringify({ success: true, reference, data: vtpassJson }), {
-      headers: { ...cors, 'Content-Type': 'application/json' },
-    });
-
-  } catch (e: any) {
-    return new Response(JSON.stringify({ error: e.message }), {
-      status: 500, headers: { ...cors, 'Content-Type': 'application/json' },
-    });
+  if (body?.action === 'get-variations') {
+    const service_id = String(body?.service_id ?? '');
+    if (!service_id) return json({ error: 'service_id is required' }, 400);
+    const res = await fetch(`${VTPASS_BASE}/service-variations?serviceID=${encodeURIComponent(service_id)}`, { headers: { Authorization: auth() } });
+    let data: any = {}; try { data = await res.json(); } catch {}
+    if (!res.ok) return json({ error: 'Could not load plans' }, 502);
+    return json(data);
   }
+
+  const serviceID = String(body?.serviceID ?? body?.service_id ?? '');
+  const billersCode = String(body?.billersCode ?? body?.phone_or_meter ?? body?.phone ?? '');
+  const phone = String(body?.phone ?? body?.billersCode ?? '').replace(/\D/g, '');
+  const amount = Number(body?.amount);
+  const variation_code = body?.variation_code ? String(body.variation_code) : undefined;
+  if (!serviceID || !billersCode || !phone || !Number.isFinite(amount) || amount < 1) return json({ error: 'Missing or invalid bill details' }, 400);
+
+  const order_ref = `DIRECT-${crypto.randomUUID()}`;
+  return await withErrorCapture('vtpass-bill', order_ref, async () => {
+    const security = await assertCanTransact(admin, user.id);
+    if (!security.allowed) return securityDeniedResponse(security.result, cors);
+    const { error: deductError } = await admin.rpc('deduct_wallet', { p_user_id: user.id, p_amount: Math.floor(amount) });
+    if (deductError) return json({ error: 'Insufficient SunCredits' }, 402);
+    let poolDebited = false;
+    try {
+      const { error: poolError } = await admin.rpc('debit_pool', { p_order_ref: order_ref, p_amount: Math.floor(amount), p_type: 'vtpass_direct_debit' });
+      if (poolError) throw poolError;
+      poolDebited = true;
+      const request_id = `SP-${order_ref}`;
+      const result = await vtpassPurchase({ request_id, serviceID, billersCode, variation_code, amount: Math.floor(amount), phone });
+      const delivered = result.ok && result.data?.content?.transactions?.status === 'delivered';
+      if (!delivered) {
+        if (poolDebited) await admin.rpc('credit_pool', { p_order_ref: order_ref, p_amount: Math.floor(amount), p_type: 'vtpass_direct_refund' });
+        await admin.rpc('credit_wallet', { p_user_id: user.id, p_amount: Math.floor(amount) });
+        await logStep({ fn: 'vtpass-bill', step: result.timedOut ? 'vtpass_timeout_refunded' : 'vtpass_failed_refunded', level: 'error', order_ref, user_id: user.id, data: { response: result.data } });
+        return json({ error: result.timedOut ? 'Provider timed out. Your SunCredits have been refunded.' : 'Purchase failed. Your SunCredits have been refunded.' }, 502);
+      }
+      await admin.from('transactions').insert({ user_id: user.id, type: 'bill_payment', status: 'success', amount: Math.floor(amount), direction: 'debit', reference: order_ref, metadata: { serviceID, billersCode, variation_code, vtpass_request_id: request_id, provider_response: result.data } });
+      await logStep({ fn: 'vtpass-bill', step: 'fulfilled', level: 'info', order_ref, user_id: user.id, data: { amount, serviceID } });
+      return json({ ok: true, status: 'fulfilled', order_ref, request_id, data: result.data });
+    } catch (e: any) {
+      if (poolDebited) await admin.rpc('credit_pool', { p_order_ref: order_ref, p_amount: Math.floor(amount), p_type: 'vtpass_direct_refund' });
+      await admin.rpc('credit_wallet', { p_user_id: user.id, p_amount: Math.floor(amount) });
+      await logStep({ fn: 'vtpass-bill', step: 'failed_refunded', level: 'error', order_ref, user_id: user.id, data: { message: e?.message } });
+      return json({ error: 'Purchase failed. Your SunCredits have been refunded.' }, 502);
+    }
+  });
 });

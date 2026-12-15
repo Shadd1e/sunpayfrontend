@@ -18,6 +18,19 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON, {
   },
 });
 
+// ─── Safe lifecycle telemetry (never includes passwords, OTPs, tokens or identity numbers) ───
+async function emitObservabilityEvent(event: string, data: Record<string, unknown> = {}) {
+  try {
+    await fetch(`${SUPABASE_URL}/functions/v1/observability-event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON },
+      body: JSON.stringify({ event, ...data }),
+    });
+  } catch {
+    // Telemetry is best-effort and must never block the app.
+  }
+}
+
 // ─── Helper: get current session token ───────────────
 async function getToken(): Promise<string> {
   const { data } = await supabase.auth.getSession();
@@ -78,6 +91,14 @@ export const auth = {
   async getUser() {
     return supabase.auth.getUser();
   },
+  // Sends the password-reset email; the link opens sunpay://reset-password.
+  async resetPassword(email: string) {
+    return supabase.auth.resetPasswordForEmail(email, { redirectTo: 'sunpay://reset-password' });
+  },
+  // Sets a new password for the session restored from the reset link.
+  async updatePassword(password: string) {
+    return supabase.auth.updateUser({ password });
+  },
 };
 
 // ═══════════════════════════════════════════════════════
@@ -126,6 +147,32 @@ export const profile = {
       .select('id, full_name, sunpay_id, role, suspended')
       .eq('sunpay_id', sunpayId)
       .single();
+  },
+
+  // Read the current user's saved bank details (profile/bank-details.tsx)
+  async getBankDetails() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not authenticated');
+    return supabase
+      .from('profiles')
+      .select('bank_name, bank_code, account_number, account_name')
+      .eq('id', user.id)
+      .single();
+  },
+
+  // Persist bank details after password confirmation (profile/bank-details.tsx)
+  async saveBankDetails(payload: {
+    bank_code:      string;
+    account_number: string;
+    account_name:   string;
+    bank_name:      string;
+  }) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not authenticated');
+    return supabase
+      .from('profiles')
+      .update(payload)
+      .eq('id', user.id);
   },
 };
 
@@ -189,6 +236,31 @@ export const transactions = {
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
   },
+
+  // Direct primary-key lookup — used when opening a receipt from a
+  // notification via related_transaction_id. Works regardless of how far
+  // back the transaction is, since it's an indexed id lookup, not a
+  // date-range or paginated list scan.
+  async getById(id: string) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error('Not authenticated');
+    return supabase
+      .from('transactions')
+      .select('*')
+      .eq('id', id)
+      .eq('user_id', user.id)
+      .single();
+  },
+
+  subscribe(userId: string, onTransaction: (transaction: any) => void) {
+    const channel = supabase
+      .channel(`transactions:${userId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'transactions', filter: `user_id=eq.${userId}` }, payload => {
+        onTransaction(payload.new);
+      })
+      .subscribe();
+    return { unsubscribe: () => { void supabase.removeChannel(channel); } };
+  },
 };
 
 // ═══════════════════════════════════════════════════════
@@ -219,19 +291,32 @@ export const nfc = {
 
 // ═══════════════════════════════════════════════════════
 // NOTIFICATIONS
-// Schema: notifications (id, user_id, title, body, read, created_at)
+// Schema: notifications (id, user_id, title, body, read, created_at,
+//   category: 'account_services' | 'promotions' | 'offers_rewards',
+//   related_transaction_id: uuid | null)
+//
+// category is decided server-side at insert time — never set by the
+// client — so the tabs in the notifications panel stay trustworthy.
 // ═══════════════════════════════════════════════════════
 
+export type NotificationCategory = 'account_services' | 'promotions' | 'offers_rewards';
+
 export const notificationsApi = {
-  async list() {
+  // category omitted = "All" tab. offset/limit paginate so history can
+  // genuinely go "very far back" without loading everything at once.
+  async list(category?: NotificationCategory, offset = 0, limit = 30) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
-    return supabase
+    let query = supabase
       .from('notifications')
       .select('*')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
-      .limit(50);
+      .range(offset, offset + limit - 1);
+
+    if (category) query = query.eq('category', category);
+
+    return query;
   },
 
   async markRead(id: string) {
@@ -248,6 +333,24 @@ export const notificationsApi = {
       .from('notifications')
       .update({ read: true })
       .eq('user_id', user.id);
+  },
+
+  subscribe(userId: string, onNotification: (n: any) => void) {
+    const topic = `notifications:${userId}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const channel = supabase
+      .channel(topic)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, payload => {
+        onNotification(payload.new);
+      });
+
+    try {
+      channel.subscribe();
+    } catch (error) {
+      void supabase.removeChannel(channel);
+      throw error;
+    }
+
+    return { unsubscribe: () => { void supabase.removeChannel(channel); } };
   },
 };
 
@@ -270,111 +373,127 @@ export const referral = {
 };
 
 // ═══════════════════════════════════════════════════════
-// MERCHANT
-// Schema: merchant_applications, merchant_qr_codes,
-//         merchant_ratings, withdrawals
+// SECURITY
+// Schema: profiles (suspended)
+// Used by (tabs)/index.tsx on mount to decide whether to show the
+// "account suspended" banner. THIS EXPORT WAS MISSING — the Home tab
+// imported `security` from this file but it was never defined, so
+// `security.isLocallySuspended()` threw a TypeError the instant Home
+// mounted (i.e. right after sign-in), crashing the tree with no
+// ErrorBoundary in place to catch it.
 // ═══════════════════════════════════════════════════════
 
-export const merchant = {
-  async createApplication(payload: {
-    business_name:  string;
-    cac_number:     string;
-    phone:          string;
-    cac_doc_url?:   string;
-  }) {
-    return callFunction('merchant-lead', { body: payload });
+export const security = {
+  // Account-wide, one-way pause (server RPC also freezes the NFC card).
+  // Only support/admin can lift it.
+  async suspendLocal(reason = 'user_reported_not_me') {
+    const { data, error } = await supabase.rpc('suspend_my_transactions', { p_reason: reason });
+    if (error) throw new Error(error.message);
+    return data;
   },
-
-  async uploadCACDoc(uri: string, filename: string): Promise<string> {
+  async isLocallySuspended(): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Not authenticated');
-
-    const ext  = filename.split('.').pop() ?? 'jpg';
-    const path = `${user.id}/${Date.now()}.${ext}`;
-
-    const res  = await fetch(uri);
-    const blob = await res.blob();
-
-    const { error } = await supabase.storage
-      .from('cac-docs')
-      .upload(path, blob, { contentType: blob.type || 'image/jpeg', upsert: true });
-
-    if (error) throw error;
-
-    const { data } = supabase.storage.from('cac-docs').getPublicUrl(path);
-    return data.publicUrl;
-  },
-
-  // Returns the latest merchant application status for this user
-  async getStatus() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return null;
-    return supabase
-      .from('merchant_applications')
-      .select('id, status, business_name, submitted_at, reviewed_at, reviewer_notes')
-      .eq('user_id', user.id)
-      .order('submitted_at', { ascending: false })
-      .limit(1)
+    if (!user) return false;
+    const { data } = await supabase
+      .from('profiles')
+      .select('suspended')
+      .eq('id', user.id)
       .single();
+    return !!data?.suspended;
   },
 
-  // Returns the merchant's profile row (role = 'merchant')
-  async getProfile() {
+  // ─── Trust / Tier status ────────────────────────────
+  // Used by profile/verification.tsx and (tabs)/profile.tsx.
+  // Facial verification is suspended for now, so Tier 2 is based on
+  // NIN or BVN alone.
+  // Schema: profiles (bvn_verified bool, nin_verified bool,
+  //   security_question_set bool)
+  async getTrustStatus() {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Not authenticated');
+    if (!user) return { data: null, error: new Error('Not authenticated') };
     return supabase
       .from('profiles')
-      .select('id, full_name, business_name, avg_rating, total_ratings, bank_name, account_number, account_name, withdrawal_threshold, suspended')
+      .select('bvn_verified, nin_verified, security_question_set')
       .eq('id', user.id)
       .single();
   },
 
-  // Schema: merchant_qr_codes (id, merchant_id, title, amount, is_active, created_at)
-  async getQRCodes() {
+  // ─── Security question ──────────────────────────────
+  // Optional Tier 2 add-on layer. Presented to the user the first time
+  // they top up (see topup.tsx), not required for Tier 2 completion.
+  // Schema: profiles (security_question text, security_answer text,
+  //   security_question_set bool)
+  async hasSecurityQuestion(): Promise<boolean> {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return false;
+    const { data } = await supabase
+      .from('profiles')
+      .select('security_question_set')
+      .eq('id', user.id)
+      .single();
+    return !!data?.security_question_set;
+  },
+
+  async setSecurityQuestion(question: string, answer: string) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('Not authenticated');
     return supabase
-      .from('merchant_qr_codes')
-      .select('*')
-      .eq('merchant_id', user.id)
-      .order('created_at', { ascending: false });
-  },
-
-  async createQRCode(title: string, amount: number) {
-    return callFunction('merchant-qr-create', { body: { title, amount } });
-  },
-
-  async deactivateQRCode(qrId: string) {
-    return supabase
-      .from('merchant_qr_codes')
-      .update({ is_active: false })
-      .eq('id', qrId);
-  },
-
-  // Schema: ratings (id, merchant_id, user_id, stars, comment, created_at)
-  async submitRating(merchantId: string, stars: number, comment?: string) {
-    return callFunction('submit-rating', { body: { merchant_id: merchantId, stars, comment } });
-  },
-
-  // Schema: withdrawals (id, merchant_id, amount, bank_name, bank_code,
-  //   account_number, account_name, status, net_amount, ...)
-  async withdraw(amount: number, accountNumber: string, bankCode: string) {
-    return callFunction('merchant-withdraw', {
-      body: { amount, account_number: accountNumber, bank_code: bankCode },
-    });
-  },
-
-  // Get withdrawal history for merchant
-  async getWithdrawals() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Not authenticated');
-    return supabase
-      .from('withdrawals')
-      .select('id, amount, net_amount, fee, status, requested_at, completed_at, bank_name, account_number')
-      .eq('merchant_id', user.id)
-      .order('requested_at', { ascending: false });
+      .from('profiles')
+      .update({
+        security_question: question,
+        // NOTE: stored client-side as normalized plain text for now.
+        // Before shipping this to production, move the comparison/hash
+        // into an edge function so raw answers never sit in the table.
+        security_answer: answer.trim().toLowerCase(),
+        security_question_set: true,
+      })
+      .eq('id', user.id);
   },
 };
+
+// ═══════════════════════════════════════════════════════
+// IDENTITY VERIFICATION (NIN / BVN)
+// Schema: profiles (bvn_verified bool, nin_verified bool)
+// Backed by verify-nin / verify-bvn edge functions, expected to return
+// { ok: boolean, matched_name?: string, error?: string } and to flip
+// the relevant *_verified column server-side on success.
+// NOTE: these edge functions are not part of this repo — they must
+// exist and be deployed on the Supabase project for this to work.
+// ═══════════════════════════════════════════════════════
+
+export const identity = {
+  async verifyNin(number: string) {
+    return callFunction('verify-nin', { body: { nin: number } });
+  },
+  async verifyBvn(number: string) {
+    return callFunction('verify-bvn', { body: { bvn: number } });
+  },
+};
+
+// ═══════════════════════════════════════════════════════
+// BANK ACCOUNT RESOLUTION (Flutterwave)
+// Used by profile/bank-details.tsx to verify an account number/bank
+// pair and resolve the account holder's name before saving.
+// Backed by the `resolve-account` edge function (deployed, verify_jwt=true).
+// Returns { ok, data: { account_number, account_name } } on success or
+// { error } on failure, matching what bank-details.tsx expects.
+// ═══════════════════════════════════════════════════════
+
+export const bank = {
+  async resolveAccount(accountNumber: string, bankCode: string) {
+    return callFunction('resolve-account', {
+      body: { account_number: accountNumber, bank_code: bankCode },
+    });
+  },
+};
+
+// ═══════════════════════════════════════════════════════
+// MERCHANT — retired. The merchant feature (merchant-lead,
+// merchant-qr-create, merchant-withdraw edge functions, and the
+// merchant_applications / merchant_qr_codes tables) was decommissioned
+// on the backend and was never wired up to any screen in this app.
+// Removed to stop it from looking like a real, callable API surface.
+// ═══════════════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════════════
 // BILLS / VTPASS
@@ -390,6 +509,31 @@ export const bills = {
   }) {
     return callFunction('vtpass-bill', { body: payload });
   },
+
+  async quote(payload: {
+    service_type: 'airtime' | 'data' | 'electricity' | 'cable_tv';
+    service_id: string;
+    phone_or_meter: string;
+    variation_code?: string;
+    billers_code?: string;
+    amount_ngn: number;
+    pay_method: 'suncredits' | 'flutterwave' | 'crypto';
+    crypto_currency?: string;
+  }) {
+    return callFunction('bill-quote', { body: payload });
+  },
+
+  async payWithSunCredits(order_ref: string) {
+    return callFunction('bill-pay-suncredits', { body: { order_ref } });
+  },
+
+  async initiateFlutterwave(order_ref: string) {
+    return callFunction('initiate-bill-flutterwave', { body: { order_ref } });
+  },
+
+  async initiateCrypto(order_ref: string) {
+    return callFunction('initiate-bill-crypto', { body: { order_ref } });
+  },
 };
 
 // ═══════════════════════════════════════════════════════
@@ -398,22 +542,27 @@ export const bills = {
 // ═══════════════════════════════════════════════════════
 
 export const topup = {
-  async initiate(amount: number, email: string) {
-    return callFunction('breet-topup', { body: { amount, email } });
+  async initiate(amount: number, email: string, currency = 'USDT') {
+    // Edge Function expects amount_ngn + currency.
+    return callFunction('breet-topup', { body: { amount_ngn: amount, email, currency } });
   },
 };
 
 // ═══════════════════════════════════════════════════════
-// TRANSFER (peer-to-peer SunCoins)
+// TRANSFER (peer-to-peer SunCredits)
 // ═══════════════════════════════════════════════════════
 
 export const transfer = {
   async lookupUser(sunpayId: string) {
-    return callFunction('lookup-user', { body: { sunpay_id: sunpayId } });
+    // lookup-user is a GET endpoint and expects ?id=...
+    return callFunction('lookup-user', { method: 'GET', params: { id: sunpayId } });
   },
 
   async send(payload: { recipient_id: string; amount: number; note?: string }) {
-    return callFunction('transfer', { body: payload });
+    // Edge Function expects the recipient's public SunPay ID, not a UUID.
+    return callFunction('transfer', {
+      body: { recipient_sunpay_id: payload.recipient_id, amount: payload.amount, note: payload.note },
+    });
   },
 };
 
@@ -447,20 +596,33 @@ export async function registerUser(payload: {
   password: string;
   role:     string;
 }) {
-  const { error } = await supabase.auth.signUp({
+  await emitObservabilityEvent('registration_started', { email: payload.email, role: payload.role });
+  const { data, error } = await supabase.auth.signUp({
     email:    payload.email,
     password: payload.password,
     options:  { data: { full_name: payload.name, phone: payload.phone, role: payload.role } },
   });
-  if (error) throw new Error(error.message);
+  if (error) {
+    await emitObservabilityEvent('registration_failed', { email: payload.email, role: payload.role });
+    throw new Error(error.message);
+  }
+  await emitObservabilityEvent('registration_created', { email: payload.email, role: payload.role, user_id: data.user?.id });
 }
 
 export async function verifyOtp({ email, token }: { email: string; token: string }) {
-  const { error } = await supabase.auth.verifyOtp({ email, token, type: 'signup' });
-  if (error) throw new Error(error.message);
+  const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'signup' });
+  if (error) {
+    await emitObservabilityEvent('email_verification_failed', { email });
+    throw new Error(error.message);
+  }
+  await emitObservabilityEvent('email_verified', { email, user_id: data.user?.id });
 }
 
 export async function resendOtp({ email }: { email: string }) {
   const { error } = await supabase.auth.resend({ type: 'signup', email });
-  if (error) throw new Error(error.message);
+  if (error) {
+    await emitObservabilityEvent('email_verification_failed', { email });
+    throw new Error(error.message);
+  }
+  await emitObservabilityEvent('email_verification_sent', { email });
 }

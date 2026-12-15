@@ -16,11 +16,11 @@ export type IconName =
   | 'arrow-up' | 'arrow-down' | 'arrow-left' | 'transfer'
   | 'phone' | 'zap' | 'tv' | 'globe'
   | 'wifi' | 'lock' | 'unlock' | 'eye' | 'eye-off'
-  | 'user' | 'edit' | 'settings' | 'help' | 'logout'
+  | 'user' | 'edit' | 'settings' | 'help' | 'logout' | 'help-circle' | 'log-out' | 'shield' | 'info' | 'map' | 'mail' | 'search'
   | 'sun' | 'moon' | 'qr' | 'nfc' | 'check'
   | 'credit-card' | 'bank' | 'bitcoin' | 'freeze'
   | 'alert' | 'share' | 'copy' | 'download' | 'trash' | 'store'
-  | 'star' | 'wallet' | 'plus' | 'bulb' | 'sim';
+  | 'star' | 'wallet' | 'plus' | 'bulb' | 'sim' | 'car' | 'gift';
 
 export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.7 }: IconProps) {
   const p = { stroke: color, strokeWidth, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, fill: 'none' };
@@ -312,6 +312,27 @@ export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.
         <Path {...p} d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
       </Svg>
     ),
+    'help-circle': (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Circle {...p} cx="12" cy="12" r="9" /><Path {...p} d="M9.6 9a2.6 2.6 0 1 1 4.4 1.9c-1 .8-2 1.2-2 2.6" /><Line {...p} x1="12" y1="17" x2="12.01" y2="17" /></Svg>
+    ),
+    'log-out': (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Path {...p} d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5" /><Polyline {...p} points="14 8 18 12 14 16" /><Line {...p} x1="18" y1="12" x2="8" y2="12" /></Svg>
+    ),
+    shield: (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Path {...p} d="M12 3l8 3v5c0 5.2-3.4 8.7-8 10-4.6-1.3-8-4.8-8-10V6l8-3z" /><Polyline {...p} points="8.5 12 11 14.5 15.5 9.5" /></Svg>
+    ),
+    info: (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Circle {...p} cx="12" cy="12" r="9" /><Line {...p} x1="12" y1="10.5" x2="12" y2="16" /><Line {...p} x1="12" y1="7.5" x2="12.01" y2="7.5" /></Svg>
+    ),
+    map: (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Path {...p} d="M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z" /><Line {...p} x1="9" y1="3" x2="9" y2="18" /><Line {...p} x1="15" y1="6" x2="15" y2="21" /></Svg>
+    ),
+    mail: (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Rect {...p} x="3" y="5" width="18" height="14" rx="2" /><Polyline {...p} points="4 7 12 13 20 7" /></Svg>
+    ),
+    search: (
+      <Svg width={size} height={size} viewBox="0 0 24 24"><Circle {...p} cx="11" cy="11" r="7" /><Line {...p} x1="16.5" y1="16.5" x2="21" y2="21" /></Svg>
+    ),
     star: (
       <Svg width={size} height={size} viewBox="0 0 24 24">
         <Path {...p} d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
@@ -330,6 +351,15 @@ export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.
         <Line {...p} x1="5" y1="12" x2="19" y2="12" />
       </Svg>
     ),
+    gift: (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Rect {...p} x="3" y="8" width="18" height="13" rx="2" />
+        <Line {...p} x1="3" y1="12" x2="21" y2="12" />
+        <Line {...p} x1="12" y1="8" x2="12" y2="21" />
+        <Path {...p} d="M12 8H7.8A2.8 2.8 0 1 1 10 5.2L12 8Z" />
+        <Path {...p} d="M12 8h4.2A2.8 2.8 0 1 0 14 5.2L12 8Z" />
+      </Svg>
+    ),
     bulb: (
       <Svg width={size} height={size} viewBox="0 0 24 24">
         <Path {...p} d="M12 3C9.1 3 6.8 5.2 6.8 8C6.8 10.1 7.9 11.5 8.7 12.5C9.6 13.6 10.2 14.2 10.4 15L13.6 15C13.8 14.2 14.4 13.6 15.3 12.5C16.1 11.5 17.2 10.1 17.2 8C17.2 5.2 14.9 3 12 3Z" />
@@ -345,6 +375,14 @@ export default function Icon({ name, size = 20, color = '#888', strokeWidth = 1.
         <Rect {...p} x="8.5" y="8" width="6" height="4.5" rx="1" />
         <Line {...p} x1="8.5" y1="15.5" x2="14.5" y2="15.5" />
         <Line {...p} x1="8.5" y1="18" x2="12.5" y2="18" />
+      </Svg>
+    ),
+    car: (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path {...p} d="M3.5 16.5v-4l1.8-4.6A2 2 0 0 1 7.15 6.6h9.7a2 2 0 0 1 1.85 1.3l1.8 4.6v4" />
+        <Line {...p} x1="3.5" y1="12.7" x2="20.5" y2="12.7" />
+        <Circle {...p} cx="7" cy="16.5" r="1.7" />
+        <Circle {...p} cx="17" cy="16.5" r="1.7" />
       </Svg>
     ),
   };

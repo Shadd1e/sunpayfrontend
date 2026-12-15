@@ -1,0 +1,20 @@
+[functions.flw-bill-webhook]
+verify_jwt = false
+
+[functions.crypto-bill-webhook]
+verify_jwt = false
+
+[functions.topup-webhook]
+verify_jwt = false
+
+[functions.breet-webhook]
+verify_jwt = false
+
+[functions.pool-fulfillment-retry]
+verify_jwt = false
+
+[functions.vtpass-status-reconcile]
+verify_jwt = false
+
+[functions.pool-vtpass-balance-check]
+verify_jwt = false

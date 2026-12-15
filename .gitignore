@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Secrets — never commit these (use EAS secrets / Supabase secrets instead)
+.env
+.env.*
+!.env.example
+!.env.local.example
+
+# Local tool settings
+.claude/settings.local.json
+
+# Supabase CLI local state
+**/supabase/.temp/
+
+# Archives / backups
+*.zip
+*.tar
+*.tar.gz
+
+# Build output
+dist/
+web-build/
+.expo/
+
+# OS
+.DS_Store
+Thumbs.db

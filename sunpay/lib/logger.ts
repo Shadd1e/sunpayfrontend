@@ -54,6 +54,19 @@ export const logger = {
     }
   },
 
+  // Non-fatal issues worth recording but that don't rise to `error` —
+  // e.g. a caught exception in a fallback path, or an ErrorBoundary catch
+  // that the app already recovered from. Several call sites (app/_layout.tsx,
+  // components/ErrorBoundary.tsx) call logger.warn(), but it didn't exist
+  // on this object before, so those calls threw at runtime.
+  warn(message: string, ...meta: any[]) {
+    if (isDev) {
+      console.warn(`⚠️ [${ts()}] WARN: ${message}`, ...meta);
+    } else {
+      writeToSupabase('warn', message, meta.length ? meta : undefined);
+    }
+  },
+
   transaction(message: string, meta?: any) {
     if (isDev) {
       console.log(`💸 [${ts()}] TX: ${message}`, meta ?? '');
