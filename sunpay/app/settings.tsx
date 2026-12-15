@@ -10,7 +10,7 @@ import { Colors, Fonts, Radius } from '../constants/theme';
 import { useTheme } from '../hooks/useTheme';
 import { useRole } from '../hooks/useRole';
 import Icon, { IconName } from '../components/Icon';
-import { auth, supabase } from '../lib/api';
+import { auth, security, supabase } from '../lib/api';
 import { BIOMETRIC_KEY } from './(auth)/login';
 import { TX_PIN_KEY } from '../components/TransactionPinModal';
 
@@ -31,6 +31,9 @@ export default function SettingsScreen() {
 
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [hasTxPin, setHasTxPin] = useState(false);
+  const [secureModal, setSecureModal] = useState(false);
+  const [suspended, setSuspended] = useState(false);
+  const [pausing, setPausing] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -41,7 +44,34 @@ export default function SettingsScreen() {
       setBiometricEnabled(!!creds);
       setHasTxPin(!!txPin);
     })();
+    security.isLocallySuspended().then(setSuspended).catch(() => setSuspended(false));
   }, []);
+
+  async function pauseTransactions() {
+    Alert.alert(
+      'Pause transactions?',
+      'This immediately stops transfers, bill payments, top-ups, and NFC taps on your account, and freezes any linked card. You will need to contact SunPay support to lift the pause — this cannot be undone from the app.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Pause transactions',
+          style: 'destructive',
+          onPress: async () => {
+            setPausing(true);
+            try {
+              await security.suspendLocal('user_reported_not_me');
+              setSuspended(true);
+              Alert.alert('Transactions paused', 'Your account is now paused. Contact SunPay support when you\'re ready to resume.');
+            } catch (e: any) {
+              Alert.alert('Could not pause', e?.message ?? 'Please try again, or contact support if this keeps happening.');
+            } finally {
+              setPausing(false);
+            }
+          },
+        },
+      ],
+    );
+  }
 
   async function toggleBiometric(enabled: boolean) {
     if (!enabled) {
@@ -124,6 +154,20 @@ export default function SettingsScreen() {
           />
         </View>
 
+        {/* SunPay Secure */}
+        <TouchableOpacity
+          style={[s.secureRow, { backgroundColor: colors.card, borderColor: suspended ? Colors.red : colors.border }]}
+          onPress={() => setSecureModal(true)}
+          activeOpacity={0.82}
+        >
+          <View style={[s.secureBadge, suspended && { backgroundColor: Colors.redDim }]}><Icon name={suspended ? 'freeze' : 'lock'} size={16} color={suspended ? Colors.red : '#000'} /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={[s.menuLabel, { color: colors.text }]}>SunPay Secure</Text>
+            <Text style={[s.menuSub, { color: suspended ? Colors.red : colors.text3 }]}>{suspended ? 'Transactions paused' : 'Protection and payment safety controls'}</Text>
+          </View>
+          <Icon name="chevron-right" size={16} color={colors.text3} />
+        </TouchableOpacity>
+
         {/* Menu Items */}
         <View style={s.menuList}>
           {MENU.map(m => (
@@ -192,6 +236,50 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </View>
 
+        <Modal visible={secureModal} transparent animationType="slide" onRequestClose={() => setSecureModal(false)}>
+          <View style={s.overlay}>
+            <View style={[s.sheet, { backgroundColor: colors.card }]}>
+              <View style={s.sheetHandle} />
+              <View style={[s.secureModalIcon, suspended && { backgroundColor: Colors.redDim }]}><Icon name={suspended ? 'freeze' : 'lock'} size={23} color={suspended ? Colors.red : '#000'} /></View>
+              <Text style={[s.sheetTitle, { color: colors.text }]}>SunPay Secure</Text>
+              <Text style={[s.sheetBody, { color: colors.text3 }]}>
+                {suspended
+                  ? 'Your transactions are paused. Transfers, bill payments, top-ups, and NFC taps are blocked until support lifts the pause.'
+                  : 'A visible safety layer around important payments. It helps you pause, review and confirm before money moves.'}
+              </Text>
+              {[
+                ['Payment review', 'Shows the important payment details before confirmation.'],
+                ['Recipient checks', 'Highlights the recipient and trust signals available to SunPay.'],
+                ['Emergency pause', suspended ? 'Active — your account is currently paused.' : 'Lets you suspend transaction actions if something feels wrong.'],
+              ].map(([title, body]) => (
+                <View key={title} style={[s.securePoint, { backgroundColor: colors.bg3 }]}>
+                  <View style={s.pointIcon}><Icon name="check" size={11} color={Colors.green} /></View>
+                  <View style={{ flex: 1 }}><Text style={[s.pointTitle, { color: colors.text }]}>{title}</Text><Text style={[s.pointBody, { color: colors.text3 }]}>{body}</Text></View>
+                </View>
+              ))}
+              <Text style={[s.secureDisclaimer, { color: colors.text3 }]}>SunPay Secure is a safety experience, not a promise that every payment is risk-free. Always review the amount and recipient before confirming.</Text>
+
+              {!suspended && (
+                <TouchableOpacity
+                  style={[s.pauseBtn, { borderColor: Colors.red }, pausing && { opacity: 0.6 }]}
+                  onPress={pauseTransactions}
+                  disabled={pausing}
+                  activeOpacity={0.85}
+                >
+                  {pausing ? <ActivityIndicator color={Colors.red} /> : <Text style={[s.pauseBtnText, { color: Colors.red }]}>Pause my transactions</Text>}
+                </TouchableOpacity>
+              )}
+              {suspended && (
+                <View style={[s.pauseBtn, { borderColor: colors.border }]}>
+                  <Text style={[s.pauseBtnText, { color: colors.text3 }]}>Contact SunPay support to resume transactions</Text>
+                </View>
+              )}
+
+              <TouchableOpacity style={s.saveBtn} onPress={() => setSecureModal(false)} activeOpacity={0.85}><Text style={s.saveBtnText}>Done</Text></TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
         {/* Limit Modal */}
         <Modal visible={limitModal} transparent animationType="slide" onRequestClose={() => setLimitModal(false)}>
           <View style={s.overlay}>
@@ -251,14 +339,25 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   title: { fontFamily: Fonts.lexend.extraBold, fontSize: 17 },
   scroll: { paddingHorizontal: 20, paddingBottom: 40 },
   themeRow: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, marginBottom: 7 },
+  secureRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 18, padding: 13, marginBottom: 12 },
+  secureBadge: { width: 38, height: 38, borderRadius: 13, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center' },
   menuList: { gap: 7, marginBottom: 0 },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg, borderWidth: 1 },
   menuIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  menuLabel: { fontFamily: Fonts.lexend.bold, fontSize: 12.5 },
-  menuSub: { fontFamily: Fonts.lexend.regular, fontSize: 10.5, marginTop: 1 },
+  menuLabel: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
+  menuSub: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 1 },
   signOutWrap: { marginTop: 32 },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 44 },
+  sheetHandle: { width: 38, height: 4, borderRadius: 3, backgroundColor: '#98A2B3', opacity: 0.45, alignSelf: 'center', marginBottom: 16 },
+  secureModalIcon: { width: 50, height: 50, borderRadius: 17, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  pauseBtn: { borderWidth: 1.5, borderRadius: Radius.full, paddingVertical: 13, alignItems: 'center', marginTop: 14 },
+  pauseBtnText: { fontFamily: Fonts.lexend.bold, fontSize: 12 },
+  securePoint: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderRadius: 15, marginBottom: 8 },
+  pointIcon: { width: 22, height: 22, borderRadius: 8, backgroundColor: Colors.greenDim, alignItems: 'center', justifyContent: 'center' },
+  pointTitle: { fontFamily: Fonts.lexend.bold, fontSize: 12 },
+  pointBody: { fontFamily: Fonts.lexend.regular, fontSize: 11, lineHeight: 15, marginTop: 2 },
+  secureDisclaimer: { fontFamily: Fonts.lexend.regular, fontSize: 11, lineHeight: 15, marginTop: 8, marginBottom: 14 },
   sheetTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 18, letterSpacing: -0.3, marginBottom: 8 },
   sheetBody: { fontFamily: Fonts.lexend.regular, fontSize: 12, lineHeight: 18, marginBottom: 20 },
   limitInput: { borderWidth: 1, borderRadius: Radius.lg, paddingHorizontal: 16, paddingVertical: 14, fontFamily: Fonts.lexend.regular, fontSize: 16, marginBottom: 20 },

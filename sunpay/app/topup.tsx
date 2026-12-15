@@ -8,10 +8,21 @@ import { useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
 import { Colors, Fonts, Radius, Shadow } from '../constants/theme';
 import { useTheme } from '../hooks/useTheme';
-import { supabase } from '../lib/api';
+import { supabase, security } from '../lib/api';
 import Icon from '../components/Icon';
+import { hapticSuccess } from '../lib/haptics';
 
 const AMOUNTS = ['₦1,000', '₦5,000', '₦10,000', '₦20,000', '₦50,000', '₦100,000'];
+
+// Shown once, the first time a user tops up, as an optional extra
+// security layer on the account (alongside NIN/BVN in Tier 2).
+const SECURITY_QUESTIONS = [
+  "What was your first pet's name?",
+  'What city were you born in?',
+  "What is your mother's maiden name?",
+  'What was the name of your first school?',
+  'What is your favorite food?',
+];
 
 // ─── FIX: Use hardcoded values (same as api.ts) instead of process.env ────────
 // process.env.EXPO_PUBLIC_* variables were undefined at runtime because they
@@ -19,8 +30,11 @@ const AMOUNTS = ['₦1,000', '₦5,000', '₦10,000', '₦20,000', '₦50,000', 
 const SUPABASE_URL  = 'https://ndvwrdunisfhvospvufo.supabase.co';
 const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5kdndyZHVuaXNmaHZvc3B2dWZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYzNjQyNzksImV4cCI6MjA5MTk0MDI3OX0.dzcPcNcbEgeo0zcq3zxghiWY3DcvIZSzr-SECmEcdmQ';
 // ─────────────────────────────────────────────────────────────────────────────
-
-type PayMethod = 'card' | 'crypto';
+//
+// NOTE: crypto (Bitnob/Breet) is deliberately NOT offered here. Crypto is only
+// available as a payment method on utility bills (electricity/cable — see
+// BillPaymentPicker in app/services/_shared.tsx). SunCredits funding is
+// card/bank (Flutterwave) only.
 
 export default function TopUpScreen() {
   const router = useRouter();
@@ -29,7 +43,6 @@ export default function TopUpScreen() {
   const [selectedAmount, setSelectedAmount] = useState('₦5,000');
   const [typedAmount, setTypedAmount]       = useState('');
   const [isTyping, setIsTyping]             = useState(false);
-  const [payMethod, setPayMethod]           = useState<PayMethod>('card');
   const [success, setSuccess]               = useState(false);
   const [initiating, setInitiating]         = useState(false);
   const [paymentUrl, setPaymentUrl]         = useState<string | null>(null);
@@ -37,6 +50,13 @@ export default function TopUpScreen() {
   const [userId, setUserId]                 = useState<string | null>(null);
   const [userLoading, setUserLoading]       = useState(true);
   const [token, setToken]                   = useState<string | null>(null);
+
+  // ─── First-topup security question ───────────────────
+  const [securityQuestionSet, setSecurityQuestionSet] = useState<boolean | null>(null); // null = still checking
+  const [showSecurityModal, setShowSecurityModal]     = useState(false);
+  const [selectedQuestion, setSelectedQuestion]       = useState(SECURITY_QUESTIONS[0]);
+  const [securityAnswer, setSecurityAnswer]           = useState('');
+  const [savingSecurity, setSavingSecurity]           = useState(false);
 
   const amountInputRef = useRef<TextInput>(null);
   const slideAnim      = useRef(new Animated.Value(60)).current;
@@ -54,6 +74,9 @@ export default function TopUpScreen() {
       if (session?.user) {
         setUserId(session.user.id);
         setToken(session.access_token);
+        security.hasSecurityQuestion()
+          .then(setSecurityQuestionSet)
+          .catch(() => setSecurityQuestionSet(false));
       }
       setUserLoading(false);
     });
@@ -74,6 +97,7 @@ export default function TopUpScreen() {
   }, [numericAmount, typedAmount]);
 
   const triggerSuccess = () => {
+    hapticSuccess();
     setShowWebView(false);
     setPaymentUrl(null);
     setSuccess(true);
@@ -106,7 +130,7 @@ export default function TopUpScreen() {
     }
   };
 
-  const handlePay = async () => {
+  const initiatePayment = async () => {
     if (!isAmountValid || !token) return;
     setInitiating(true);
     try {
@@ -134,6 +158,42 @@ export default function TopUpScreen() {
       Alert.alert('Error', e.message ?? 'Something went wrong. Please try again.');
     }
     setInitiating(false);
+  };
+
+  // Entry point for the pay button. First-time top-up users are asked
+  // to set an optional security question before the payment proceeds.
+  const handlePay = () => {
+    if (!isAmountValid || !token) return;
+    if (securityQuestionSet === false) {
+      setShowSecurityModal(true);
+      return;
+    }
+    initiatePayment();
+  };
+
+  const handleSaveSecurityQuestion = async () => {
+    if (!securityAnswer.trim()) {
+      Alert.alert('Answer required', 'Please provide an answer to your chosen question.');
+      return;
+    }
+    setSavingSecurity(true);
+    try {
+      await security.setSecurityQuestion(selectedQuestion, securityAnswer);
+      setSecurityQuestionSet(true);
+      setShowSecurityModal(false);
+      setSecurityAnswer('');
+      initiatePayment();
+    } catch (e: any) {
+      Alert.alert('Could not save', e?.message ?? 'Please try again.');
+    } finally {
+      setSavingSecurity(false);
+    }
+  };
+
+  const handleSkipSecurityQuestion = () => {
+    setShowSecurityModal(false);
+    setSecurityAnswer('');
+    initiatePayment();
   };
 
   // Detect when Flutterwave redirects to sunpay://topup-complete
@@ -211,7 +271,7 @@ export default function TopUpScreen() {
           {amountError
             ? <Text style={s.amountError}>{amountError}</Text>
             : <Text style={[s.amountSub, { color: colors.text2 }]}>
-                = {numericAmount > 0 ? numericAmount.toLocaleString() : '—'} SunCoins
+                = {numericAmount > 0 ? numericAmount.toLocaleString() : '—'} SunCredits
               </Text>
           }
         </TouchableOpacity>
@@ -239,35 +299,7 @@ export default function TopUpScreen() {
           })}
         </View>
 
-        {/* Payment method toggle */}
-        <View style={[s.methodToggle, { backgroundColor: colors.bg3 }]}>
-          <TouchableOpacity
-            style={[s.methodBtn, payMethod === 'card' && s.methodBtnActive]}
-            onPress={() => setPayMethod('card')}
-            activeOpacity={0.7}
-          >
-            <Icon name="credit-card" size={14} color={payMethod === 'card' ? '#000' : colors.text3} />
-            <Text style={[s.methodBtnText, payMethod === 'card' && s.methodBtnTextActive]}>Card / Bank</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[s.methodBtn, payMethod === 'crypto' && s.methodBtnActive]}
-            onPress={() => setPayMethod('crypto')}
-            activeOpacity={0.7}
-          >
-            <Icon name="zap" size={14} color={payMethod === 'crypto' ? '#000' : colors.text3} />
-            <Text style={[s.methodBtnText, payMethod === 'crypto' && s.methodBtnTextActive]}>Crypto</Text>
-          </TouchableOpacity>
-        </View>
-
-        {payMethod === 'crypto' ? (
-          <View style={[s.comingSoonBox, { backgroundColor: colors.bg3, borderColor: colors.border }]}>
-            <Icon name="clock" size={28} color={colors.text3} />
-            <Text style={[s.comingSoonTitle, { color: colors.text }]}>Coming Soon</Text>
-            <Text style={[s.comingSoonSub, { color: colors.text3 }]}>
-              Crypto top-up is currently in the works. Check back soon!
-            </Text>
-          </View>
-        ) : userLoading ? (
+        {userLoading ? (
           <ActivityIndicator color={Colors.gold} style={{ marginTop: 24, marginBottom: 12 }} />
         ) : (
           <TouchableOpacity
@@ -283,14 +315,14 @@ export default function TopUpScreen() {
                     ? 'Loading…'
                     : !isAmountValid
                     ? 'Enter a valid amount'
-                    : `Load ₦${numericAmount.toLocaleString()} → SunCoins`}
+                    : `Load ₦${numericAmount.toLocaleString()} → SunCredits`}
                 </Text>
             }
           </TouchableOpacity>
         )}
 
         <Text style={[s.disclaimer, { color: colors.text3 }]}>
-          SunCoins are valid only at Sun Jade Nigeria Limited locations
+          SunCredits are valid only at Sun Jade Nigeria Limited locations
         </Text>
       </ScrollView>
 
@@ -325,12 +357,72 @@ export default function TopUpScreen() {
         </SafeAreaView>
       </Modal>
 
+      {/* First-topup security question (optional Tier 2 add-on layer) */}
+      <Modal
+        visible={showSecurityModal}
+        transparent
+        animationType="slide"
+        onRequestClose={handleSkipSecurityQuestion}
+      >
+        <View style={s.secOverlay}>
+          <View style={[s.secSheet, { backgroundColor: colors.card }]}>
+            <View style={s.handle2} />
+            <View style={s.secIconCircle}><Icon name="shield" size={20} color="#000" /></View>
+            <Text style={[s.secTitle, { color: colors.text }]}>Set a security question</Text>
+            <Text style={[s.secSub, { color: colors.text2 }]}>
+              This is optional and adds an extra layer of protection on your account. You can also set this later from Trust & verification.
+            </Text>
+
+            <View style={s.secQuestionList}>
+              {SECURITY_QUESTIONS.map(q => (
+                <TouchableOpacity
+                  key={q}
+                  style={[
+                    s.secQuestionRow,
+                    { borderColor: colors.border, backgroundColor: colors.bg3 },
+                    selectedQuestion === q && { borderColor: Colors.gold, backgroundColor: Colors.goldDim },
+                  ]}
+                  onPress={() => setSelectedQuestion(q)}
+                  activeOpacity={0.8}
+                >
+                  <View style={[s.secRadio, { borderColor: selectedQuestion === q ? Colors.gold : colors.text3 }]}>
+                    {selectedQuestion === q ? <View style={s.secRadioDot} /> : null}
+                  </View>
+                  <Text style={[s.secQuestionText, { color: colors.text }]}>{q}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TextInput
+              style={[s.secInput, { backgroundColor: colors.bg3, borderColor: colors.border, color: colors.text }]}
+              value={securityAnswer}
+              onChangeText={setSecurityAnswer}
+              placeholder="Your answer"
+              placeholderTextColor={colors.text3}
+              autoCapitalize="none"
+            />
+
+            <TouchableOpacity
+              style={[s.btn, savingSecurity && { opacity: 0.6 }]}
+              onPress={handleSaveSecurityQuestion}
+              disabled={savingSecurity}
+              activeOpacity={0.85}
+            >
+              {savingSecurity ? <ActivityIndicator color="#000" /> : <Text style={s.btnText}>Save and continue</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity style={s.secSkip} onPress={handleSkipSecurityQuestion} disabled={savingSecurity}>
+              <Text style={[s.secSkipText, { color: colors.text3 }]}>Set up later</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {success && (
         <Animated.View style={[s.successOverlay, { opacity: successOpacity }]}>
           <Animated.View style={[s.successBox, { backgroundColor: colors.card, transform: [{ scale: successScale }] }]}>
             <Text style={s.successCheck}>✓</Text>
             <Text style={[s.successTitle, { color: colors.text }]}>Top Up Initiated</Text>
-            <Text style={[s.successSub, { color: colors.text2 }]}>Your SunCoins will be credited shortly</Text>
+            <Text style={[s.successSub, { color: colors.text2 }]}>Your SunCredits will be credited shortly</Text>
           </Animated.View>
         </Animated.View>
       )}
@@ -351,22 +443,14 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   amountInputRow:      { flexDirection: 'row', alignItems: 'center' },
   amountCurrency:      { fontFamily: Fonts.lexend.extraBold, fontSize: 36, letterSpacing: -1, marginRight: 2 },
   amountTypeInput:     { fontFamily: Fonts.lexend.extraBold, fontSize: 36, letterSpacing: -1, minWidth: 60, padding: 0 },
-  amountSub:           { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 6, textAlign: 'center' },
-  amountError:         { fontFamily: Fonts.lexend.semiBold, fontSize: 11, color: Colors.red, marginTop: 6 },
+  amountSub:           { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 6, textAlign: 'center' },
+  amountError:         { fontFamily: Fonts.lexend.semiBold, fontSize: 12, color: Colors.red, marginTop: 6 },
   amountGrid:          { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
   amountChip:          { width: '30%', paddingVertical: 13, borderRadius: 13, borderWidth: 1, alignItems: 'center' },
   amountChipText:      { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
-  methodToggle:        { flexDirection: 'row', borderRadius: Radius.full, padding: 4, marginBottom: 20 },
-  methodBtn:           { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: Radius.full },
-  methodBtnActive:     { backgroundColor: Colors.gold },
-  methodBtnText:       { fontFamily: Fonts.lexend.bold, fontSize: 13, color: colors.text3 },
-  methodBtnTextActive: { color: '#000' },
-  comingSoonBox:       { borderRadius: Radius.xl, borderWidth: 1, borderStyle: 'dashed', padding: 36, alignItems: 'center', gap: 10, marginTop: 4, marginBottom: 16 },
-  comingSoonTitle:     { fontFamily: Fonts.lexend.extraBold, fontSize: 17, marginTop: 4 },
-  comingSoonSub:       { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center', lineHeight: 19 },
   btn:                 { backgroundColor: Colors.gold, borderRadius: Radius.lg, paddingVertical: 18, alignItems: 'center', marginTop: 4, marginBottom: 12, ...Shadow.gold },
   btnText:             { fontFamily: Fonts.lexend.extraBold, fontSize: 14, color: '#000' },
-  disclaimer:          { fontFamily: Fonts.lexend.regular, fontSize: 10.5, textAlign: 'center', marginTop: 8 },
+  disclaimer:          { fontFamily: Fonts.lexend.regular, fontSize: 12, textAlign: 'center', marginTop: 8 },
   webViewContainer:    { flex: 1, backgroundColor: colors.bg },
   webViewHeader:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.border },
   webViewTitle:        { fontFamily: Fonts.lexend.extraBold, fontSize: 16, color: colors.text },
@@ -378,4 +462,18 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   successCheck:        { fontSize: 48, color: Colors.green, marginBottom: 16 },
   successTitle:        { fontFamily: Fonts.lexend.extraBold, fontSize: 20, marginBottom: 8 },
   successSub:          { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center' },
+  secOverlay:          { flex: 1, backgroundColor: 'rgba(8,11,17,0.62)', justifyContent: 'flex-end' },
+  secSheet:            { borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: 28, maxHeight: '88%' },
+  handle2:             { width: 38, height: 4, borderRadius: 3, backgroundColor: '#98A2B3', opacity: 0.45, alignSelf: 'center', marginBottom: 18 },
+  secIconCircle:       { width: 48, height: 48, borderRadius: 16, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  secTitle:            { fontFamily: Fonts.lexend.extraBold, fontSize: 19 },
+  secSub:              { fontFamily: Fonts.lexend.regular, fontSize: 12, lineHeight: 17, marginTop: 6, marginBottom: 16 },
+  secQuestionList:      { gap: 8, marginBottom: 12 },
+  secQuestionRow:       { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 13, paddingHorizontal: 13, paddingVertical: 12 },
+  secRadio:             { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  secRadioDot:          { width: 9, height: 9, borderRadius: 5, backgroundColor: Colors.gold },
+  secQuestionText:      { flex: 1, fontFamily: Fonts.lexend.regular, fontSize: 12 },
+  secInput:             { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 14, fontFamily: Fonts.lexend.regular, fontSize: 14, marginBottom: 12 },
+  secSkip:              { alignItems: 'center', paddingVertical: 13 },
+  secSkipText:          { fontFamily: Fonts.lexend.bold, fontSize: 12 },
 });

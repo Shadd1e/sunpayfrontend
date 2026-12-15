@@ -28,7 +28,7 @@ function friendlyTransferError(msg: string): string {
     return 'No SunPay account found for that ID.';
   }
   if (m.includes('insufficient') || m.includes('balance') || m.includes('not enough')) {
-    return "You don't have enough SunCoins for this.";
+    return "You don't have enough SunCredits for this.";
   }
   if (m.includes('self') || m.includes('yourself') || m.includes('same user')) {
     return 'Cannot transfer to yourself.';
@@ -100,7 +100,7 @@ export default function TransferScreen() {
     if (!clean) { setError('Enter a SunPay User ID'); return; }
     setLookingUp(true);
     try {
-      const result = await transfer.lookup(clean);
+      const result = await transfer.lookupUser(clean);
       if (result?.error || !result?.name) {
         setError('No SunPay account found for that ID.');
         setRecipient(null);
@@ -141,7 +141,7 @@ export default function TransferScreen() {
     logger.transaction('Transfer initiated', { recipientId: recipient.id, amount: num });
     try {
       const clean = recipient.id.replace(/^SP-?/, '');
-      const result = await transfer.send(clean, num, note || undefined);
+      const result = await transfer.send({ recipient_id: clean, amount: num, note: note || undefined });
       if (result?.error || result?.status === 'error') {
         setStep('form');
         setError(friendlyTransferError(result?.message ?? ''));
@@ -176,7 +176,7 @@ export default function TransferScreen() {
     <Animated.View style={[s.root, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
       <View style={s.handle} />
       <View style={s.header}>
-        <Text style={s.title}>Transfer SunCoins</Text>
+        <Text style={s.title}>Transfer SunCredits</Text>
         <TouchableOpacity style={s.closeBtn} onPress={() => router.back()} activeOpacity={0.7}>
           <Icon name="x" size={16} color={colors.text2} />
         </TouchableOpacity>
@@ -186,7 +186,7 @@ export default function TransferScreen() {
       <View style={[s.balPill, { backgroundColor: Colors.goldDim, borderColor: Colors.gold + '40' }]}>
         <Icon name="transfer" size={14} color={Colors.gold} />
         <Text style={s.balPillText}>
-          Available: <Text style={{ color: Colors.gold }}>{balDisplay} SunCoins</Text>
+          Available: <Text style={{ color: Colors.gold }}>{balDisplay} SunCredits</Text>
         </Text>
       </View>
 
@@ -260,7 +260,7 @@ export default function TransferScreen() {
               </View>
             ) : null}
 
-            <Text style={[s.label, { color: colors.text3, marginTop: 20 }]}>AMOUNT (SUNCOINS)</Text>
+            <Text style={[s.label, { color: colors.text3, marginTop: 20 }]}>AMOUNT (SUNCREDITS)</Text>
             <TextInput
               style={[s.input, { backgroundColor: colors.bg3, borderColor: colors.border, color: colors.text, marginBottom: 10 }]}
               value={amount}
@@ -319,7 +319,7 @@ export default function TransferScreen() {
               </View>
               <View style={s.confirmDivider} />
               <Text style={[s.confirmLabel, { color: colors.text3 }]}>AMOUNT</Text>
-              <Text style={s.confirmAmount}>{amount} <Text style={{ fontSize: 16, color: colors.text2 }}>SunCoins</Text></Text>
+              <Text style={s.confirmAmount}>{amount} <Text style={{ fontSize: 16, color: colors.text2 }}>SunCredits</Text></Text>
               {note ? (
                 <>
                   <View style={s.confirmDivider} />
@@ -332,14 +332,14 @@ export default function TransferScreen() {
             <View style={[s.warningBox, { backgroundColor: colors.bg3 }]}>
               <Icon name="alert" size={14} color={colors.text3} />
               <Text style={[s.warningText, { color: colors.text3 }]}>
-                SunCoins are utility gift vouchers for vehicle washing and detailing services and cannot be converted to Naira or withdrawn to a bank account. Transfers are instant, free, and cannot be reversed — confirm the recipient before sending.
+                SunCredits are utility gift vouchers for vehicle washing and detailing services and cannot be converted to Naira or withdrawn to a bank account. Transfers are instant, free, and cannot be reversed — confirm the recipient before sending.
               </Text>
             </View>
 
             <TouchableOpacity style={[s.btnPrimary, { opacity: sending ? 0.7 : 1 }]} onPress={handleSend} activeOpacity={0.85} disabled={sending}>
               {sending
                 ? <ActivityIndicator color="#000" />
-                : <Text style={s.btnText}>Send {amount} SunCoins</Text>
+                : <Text style={s.btnText}>Send {amount} SunCredits</Text>
               }
             </TouchableOpacity>
 
@@ -358,7 +358,7 @@ export default function TransferScreen() {
             </View>
             <Text style={[s.successTitle, { color: colors.text }]}>Sent!</Text>
             <Text style={[s.successSub, { color: colors.text2 }]}>
-              {amount} SunCoins sent to {recipient?.name}
+              {amount} SunCredits sent to {recipient?.name}
             </Text>
             {newBalance !== null && (
               <Text style={[s.successBalance, { color: colors.text3 }]}>
@@ -398,9 +398,9 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   favItem: { alignItems: 'center', gap: 5, width: 52 },
   favAvatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center' },
   favInitial: { fontFamily: Fonts.lexend.extraBold, fontSize: 18, color: '#000' },
-  favName: { fontFamily: Fonts.lexend.bold, fontSize: 9, textAlign: 'center' },
+  favName: { fontFamily: Fonts.lexend.bold, fontSize: 11, textAlign: 'center' },
   scroll: { paddingHorizontal: 20, paddingBottom: 40 },
-  label: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 8 },
+  label: { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2, marginBottom: 8 },
   input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14 },
   lookupRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   lookupBtn: { width: 52, backgroundColor: Colors.gold, borderRadius: Radius.md, alignItems: 'center', justifyContent: 'center', ...Shadow.gold },
@@ -408,9 +408,9 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   recipientAvatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center' },
   recipientInitial: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, color: '#000' },
   recipientName: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
-  recipientId: { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 2 },
+  recipientId: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 2 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-  errorText: { fontFamily: Fonts.lexend.semiBold, fontSize: 11.5, color: Colors.red },
+  errorText: { fontFamily: Fonts.lexend.semiBold, fontSize: 12, color: Colors.red },
   quickRow: { flexDirection: 'row', gap: 8 },
   quickChip: { flex: 1, paddingVertical: 10, borderRadius: 11, borderWidth: 1, alignItems: 'center' },
   quickChipText: { fontFamily: Fonts.lexend.bold, fontSize: 12 },
@@ -419,13 +419,13 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   btnBack: { alignItems: 'center', paddingVertical: 14 },
   btnBackText: { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
   confirmCard: { borderRadius: 18, padding: 20, marginBottom: 14 },
-  confirmLabel: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 8 },
+  confirmLabel: { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2, marginBottom: 8 },
   confirmRecipient: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
   confirmDivider: { height: 1, backgroundColor: colors.border, marginVertical: 16 },
   confirmAmount: { fontFamily: Fonts.lexend.extraBold, fontSize: 32, color: Colors.gold, letterSpacing: -1 },
   confirmNote: { fontFamily: Fonts.lexend.regular, fontSize: 13 },
   warningBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 13, marginBottom: 4 },
-  warningText: { fontFamily: Fonts.lexend.regular, fontSize: 11.5, flex: 1, lineHeight: 17 },
+  warningText: { fontFamily: Fonts.lexend.regular, fontSize: 12, flex: 1, lineHeight: 17 },
   successOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', borderTopLeftRadius: 24, borderTopRightRadius: 24 },
   successBox: { borderRadius: 24, padding: 40, alignItems: 'center', width: '75%' },
   successIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: Colors.green + '18', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },

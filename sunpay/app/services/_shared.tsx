@@ -2,28 +2,31 @@
  * app/services/_shared.tsx
  * Shared types, constants, VTPass helpers, plan parsing, and UI primitives.
  */
-import { StyleSheet, View, Text } from 'react-native';
+import { StyleSheet, View, Text, Image, TouchableOpacity } from 'react-native';
 import { Colors, Fonts, Radius } from '../../constants/theme';
 import Icon from '../../components/Icon';
 import { supabase } from '../../lib/api';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 export type Plan = { label: string; code: string; amount: number };
-export type NetworkKey = 'MTN' | 'Airtel' | 'Glo' | '9Mobile';
+// 9mobile rebranded to T2 in 2026 — VTPass's own service IDs still use the old
+// "etisalat" slug internally (that's their API contract, not ours to change),
+// so only the *display* key and brand colours change here.
+export type NetworkKey = 'MTN' | 'Airtel' | 'Glo' | 'T2';
 export type TabCategory = 'Hot' | 'Daily' | 'Weekly' | 'Monthly' | '2 Months' | 'Yearly' | 'Special' | 'Others';
 
 // ─── Network constants ────────────────────────────────────────────────────────
 export const AIRTIME_SID: Record<NetworkKey, string> = {
-  MTN: 'mtn-airtime', Airtel: 'airtel-airtime', Glo: 'glo-airtime', '9Mobile': 'etisalat-airtime',
+  MTN: 'mtn-airtime', Airtel: 'airtel-airtime', Glo: 'glo-airtime', T2: 'etisalat-airtime',
 };
 export const DATA_SID: Record<NetworkKey, string> = {
-  MTN: 'mtn-data', Airtel: 'airtel-data', Glo: 'glo-data', '9Mobile': 'etisalat-data',
+  MTN: 'mtn-data', Airtel: 'airtel-data', Glo: 'glo-data', T2: 'etisalat-data',
 };
-export const NETWORKS: NetworkKey[] = ['MTN', 'Airtel', 'Glo', '9Mobile'];
+export const NETWORKS: NetworkKey[] = ['MTN', 'Airtel', 'Glo', 'T2'];
 
 /** Legacy single-color map kept for backward compat (history screen etc.) */
 export const NETWORK_COLORS: Record<NetworkKey, string> = {
-  MTN: '#FFCB05', Airtel: '#ED1C24', Glo: '#009A44', '9Mobile': '#007B5E',
+  MTN: '#FFCB05', Airtel: '#ED1C24', Glo: '#009A44', T2: '#FF6A00',
 };
 
 /** Full brand palette used by the new service screens */
@@ -33,24 +36,124 @@ export const NETWORK_BRAND: Record<NetworkKey, {
   btn: string;     // buy button text colour
   abbr: string;    // abbreviation shown in the inline badge
 }> = {
-  MTN:      { color: '#FFCB05', dim: '#3A320A', btn: '#1A1400', abbr: 'MTN'  },
-  Airtel:   { color: '#ED1C24', dim: '#3A0A0E', btn: '#FFFFFF', abbr: 'AIR'  },
-  Glo:      { color: '#009A44', dim: '#0A2A12', btn: '#FFFFFF', abbr: 'GLO'  },
-  '9Mobile':{ color: '#007B5E', dim: '#0A2020', btn: '#FFFFFF', abbr: '9MOB' },
+  MTN:    { color: '#FFCB05', dim: '#3A320A', btn: '#1A1400', abbr: 'MTN' },
+  Airtel: { color: '#ED1C24', dim: '#3A0A0E', btn: '#FFFFFF', abbr: 'AIR' },
+  Glo:    { color: '#009A44', dim: '#0A2A12', btn: '#FFFFFF', abbr: 'GLO' },
+  // T2's actual brand orange from their 2026 relaunch — swap if you have their exact hex from brand guidelines.
+  T2:     { color: '#FF6A00', dim: '#3A1D05', btn: '#FFFFFF', abbr: 'T2'  },
 };
+
+// ─── Network / provider logos ─────────────────────────────────────────────────
+// Metro requires static `require()` calls, so this map has to be hand-written —
+// it can't be built dynamically from a folder listing.
+//
+// PLACEHOLDER ASSETS: the files at assets/logos/*.png right now are plain
+// generated badges (brand colour + abbreviation), NOT the real MTN/Airtel/Glo/T2
+// logos. Drop your real licensed logo files into assets/logos/ using these exact
+// filenames and everything below updates automatically — no code change needed.
+const NETWORK_LOGO_SOURCES: Record<NetworkKey, any> = {
+  MTN:    require('../../assets/logos/mtn.png'),
+  Airtel: require('../../assets/logos/airtel.png'),
+  Glo:    require('../../assets/logos/glo.png'),
+  T2:     require('../../assets/logos/t2.png'),
+};
+
+export const CABLE_LOGO_SOURCES: Record<string, any> = {
+  dstv:      require('../../assets/logos/dstv.png'),
+  gotv:      require('../../assets/logos/gotv.png'),
+  startimes: require('../../assets/logos/startimes.png'),
+};
+
+/** Real logo badge for a network — replaces the old flat colour dot everywhere. */
+export function NetworkLogo({ network, size = 28 }: { network: NetworkKey; size?: number }) {
+  return (
+    <Image
+      source={NETWORK_LOGO_SOURCES[network]}
+      style={{ width: size, height: size, borderRadius: size * 0.28 }}
+      resizeMode="cover"
+    />
+  );
+}
+
+/** Row of the four networks; the selected one gets the SunPay gold ring. */
+export function NetworkPicker({ value, onChange }: { value: NetworkKey | null; onChange: (n: NetworkKey) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      {NETWORKS.map(net => (
+        <OptionTile
+          key={net}
+          selected={value === net}
+          onPress={() => onChange(net)}
+          title={net}
+          a11yLabel={`${net} network`}
+          media={<NetworkLogo network={net} size={34} />}
+          style={{ flex: 1, alignItems: 'center', paddingHorizontal: 4 }}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** Same idea for cable providers (DSTV / GOtv / Startimes). */
+export function CableLogo({ providerId, size = 28 }: { providerId: string; size?: number }) {
+  const src = CABLE_LOGO_SOURCES[providerId];
+  if (!src) return null;
+  return <Image source={src} style={{ width: size, height: size, borderRadius: size * 0.28 }} resizeMode="cover" />;
+}
+
+// ─── Bill payment method (electricity, cable, etc.) ──────────────────────────
+// Unlike airtime/data, bills don't convert crypto/Paystack into SunCredits first —
+// each is a direct, one-off payment method tied to that specific bill.
+export type BillPayMethod = 'suncredits' | 'paystack' | 'crypto';
+
+const BILL_METHOD_META: Record<BillPayMethod, { label: string; icon: string; hint: string }> = {
+  suncredits: { label: 'SunCredits', icon: 'zap',     hint: '' },
+  paystack:   { label: 'Bank Transfer', icon: 'bank',    hint: "You'll get a one-time account number. This bill pays automatically once the transfer lands." },
+  crypto:     { label: 'Crypto',     icon: 'bitcoin', hint: "You'll get a deposit address for USDT, USDC, or BTC. This bill pays automatically once received." },
+};
+
+import { OptionTile, Section, Segmented } from '../../components/BillKit';
+
+/** Reusable SunCredits / Bank Transfer (Paystack) / Crypto picker used on every bill screen. */
+export function BillPaymentPicker({
+  value, onChange,
+}: {
+  value: BillPayMethod;
+  onChange: (m: BillPayMethod) => void;
+  colors?: typeof Colors.dark;
+}) {
+  const methods: BillPayMethod[] = ['suncredits', 'paystack', 'crypto'];
+  return (
+    <Section label="Pay with" hint={BILL_METHOD_META[value].hint || undefined}>
+      <Segmented
+        value={value}
+        onChange={onChange}
+        options={methods.map(m => ({
+          value: m,
+          label: m === 'suncredits' ? 'Wallet' : m === 'paystack' ? 'Transfer' : 'Crypto',
+          icon: BILL_METHOD_META[m].icon as any,
+        }))}
+      />
+    </Section>
+  );
+}
+
+export function billMethodLabel(m: BillPayMethod): string {
+  return m === 'suncredits' ? 'SunPay wallet' : BILL_METHOD_META[m].label;
+}
 
 // ─── Disco / Cable ────────────────────────────────────────────────────────────
 export const DISCOS = [
-  { label: 'EKEDC',   sub: 'Ikeja',         id: 'ikeja-electric'  },
-  { label: 'IKEDC',   sub: 'Eko',           id: 'eko-electric'    },
+  { label: 'IKEDC',   sub: 'Ikeja',         id: 'ikeja-electric'  },
+  { label: 'EKEDC',   sub: 'Eko',           id: 'eko-electric'    },
   { label: 'AEDC',    sub: 'Abuja',         id: 'abuja-electric'  },
   { label: 'PHEDC',   sub: 'Port Harcourt', id: 'phed'            },
   { label: 'EEDC',    sub: 'Enugu',         id: 'enugu-electric'  },
-  { label: 'KEDCO',   sub: 'Kaduna',        id: 'kaduna-electric' },
+  { label: 'KAEDCO',  sub: 'Kaduna',        id: 'kaduna-electric' },
   { label: 'IBEDC',   sub: 'Ibadan',        id: 'ibadan-electric' },
   { label: 'JED',     sub: 'Jos',           id: 'jos-electric'    },
   { label: 'BEDC',    sub: 'Benin',         id: 'benin-electric'  },
-  { label: 'KAEDCO',  sub: 'Kano',          id: 'kano-electric'   },
+  { label: 'KEDCO',   sub: 'Kano',          id: 'kano-electric'   },
 ];
 export const CABLE_PROVIDERS = [
   { label: 'DSTV',      id: 'dstv',      color: '#0068B3' },
@@ -68,7 +171,7 @@ const PREFIX_MAP: Record<string, NetworkKey> = {
   '0701':'Airtel','0708':'Airtel','0802':'Airtel','0808':'Airtel','0812':'Airtel',
   '0901':'Airtel','0902':'Airtel','0904':'Airtel','0907':'Airtel','0912':'Airtel',
   '0705':'Glo','0805':'Glo','0807':'Glo','0811':'Glo','0815':'Glo','0905':'Glo',
-  '0809':'9Mobile','0817':'9Mobile','0818':'9Mobile','0909':'9Mobile','0908':'9Mobile',
+  '0809':'T2','0817':'T2','0818':'T2','0909':'T2','0908':'T2',
 };
 export function detectNetwork(phone: string): NetworkKey | null {
   const clean = phone.replace(/\D/g, '');
@@ -82,7 +185,15 @@ export async function callVtpass(params: Record<string, unknown>) {
   if (__DEV__) console.log('📡 [vtpass] params:', JSON.stringify(params));
   const { data, error } = await supabase.functions.invoke('vtpass-bill', { body: params });
   if (__DEV__) { console.log('📥 [vtpass] data:', JSON.stringify(data)); if (error) console.error('📥 error:', JSON.stringify(error)); }
-  if (error) throw new Error((error as any).message ?? 'Edge function error');
+  if (error) {
+    // Non-2xx from the edge function (402 insufficient funds, 502 provider failed + refunded).
+    // Surface its own message instead of a generic one.
+    const ctx = (error as any).context;
+    let body: any = null;
+    try { body = typeof ctx?.json === 'function' ? await ctx.json() : null; } catch {}
+    if (body?.error) return { error: String(body.error) } as Record<string, unknown>;
+    throw new Error((error as any).message ?? 'Edge function error');
+  }
   return data as Record<string, unknown>;
 }
 export async function fetchVtpassVariations(serviceId: string): Promise<Plan[]> {

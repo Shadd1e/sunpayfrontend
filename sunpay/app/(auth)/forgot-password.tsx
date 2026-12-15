@@ -157,7 +157,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   subtitle: { fontFamily: Fonts.lexend.regular, fontSize: 13, lineHeight: 20, textAlign: 'center' },
   note: { fontFamily: Fonts.lexend.regular, fontSize: 12, textAlign: 'center', lineHeight: 18, marginTop: 12, marginBottom: 32 },
   fieldWrap: { gap: 7 },
-  label: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2 },
+  label: { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2 },
   input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   errorText: { fontFamily: Fonts.lexend.semiBold, fontSize: 12, color: Colors.red, flex: 1 },

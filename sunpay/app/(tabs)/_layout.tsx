@@ -7,9 +7,9 @@ import Icon, { IconName } from '../../components/Icon';
 
 const TAB_MAP: Record<string, { label: string; icon: IconName }> = {
   index:    { label: 'Home',     icon: 'home'     },
-  history:  { label: 'History',  icon: 'history'  },
+  history:  { label: 'Activity', icon: 'history'  },
   services: { label: 'Services', icon: 'services' },
-  card:     { label: 'My Card',  icon: 'card'     },
+  card:     { label: 'Card',     icon: 'card'     },
   profile:  { label: 'Profile',  icon: 'profile'  },
 };
 const TAB_ORDER = ['index', 'history', 'services', 'card', 'profile'];
@@ -60,7 +60,7 @@ const s = StyleSheet.create({
   },
   label: {
     fontFamily: Fonts.lexend.bold,
-    fontSize: 9,
+    fontSize: 11,
     letterSpacing: 0.2,
   },
   indicator: {

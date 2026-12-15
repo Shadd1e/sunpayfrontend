@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon from '../../components/Icon';
@@ -14,6 +15,7 @@ type Card = {
 };
 
 export default function CardScreen() {
+  const router = useRouter();
   const { colors } = useTheme();
   const [card, setCard]           = useState<Card | null | undefined>(undefined);
   const [freezeLoading, setFreezeLoading] = useState(false);
@@ -85,13 +87,17 @@ export default function CardScreen() {
           </View>
         ) : card === null ? (
           <Animated.View style={[s.noCardBox, { backgroundColor: colors.card, opacity: contentAnim }]}>
-            <Icon name="card" size={36} color={colors.text3} />
-            <Text style={[s.noCardTitle, { color: colors.text }]}>No card linked yet</Text>
-            <Text style={[s.noCardSub, { color: colors.text2 }]}>
-              Contact us at{' '}
-              <Text style={{ color: Colors.gold }}>support@sunpay.ng</Text>
-              {' '}to activate your NFC card.
-            </Text>
+            <View style={s.noCardIcon}><Icon name="card" size={34} color="#000" /></View>
+            <Text style={[s.noCardTitle, { color: colors.text }]}>Your SunPay Card</Text>
+            <Text style={[s.noCardSub, { color: colors.text2 }]}>Get a free physical card and use it to pay for services at approved SunPay spots.</Text>
+            <View style={s.benefits}>
+              {['Free physical card', 'Secure payments', 'Convenient at approved SunPay spots'].map(item => (
+                <View key={item} style={s.benefit}><Icon name="check" size={14} color={Colors.green} /><Text style={[s.benefitText,{color:colors.text2}]}>{item}</Text></View>
+              ))}
+            </View>
+            <TouchableOpacity style={s.getCardBtn} onPress={() => router.push('/card/get-card')} activeOpacity={0.85}>
+              <Text style={s.getCardText}>Get My Card</Text><Icon name="chevron-right" size={16} color="#000" />
+            </TouchableOpacity>
           </Animated.View>
         ) : (
           <>
@@ -194,7 +200,13 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   header: { paddingHorizontal: 22, paddingTop: 56, paddingBottom: 16 },
   title: { fontFamily: Fonts.lexend.extraBold, fontSize: 24, color: colors.text, letterSpacing: -0.5 },
   scroll: { paddingHorizontal: 20, paddingBottom: 24 },
-  noCardBox: { borderRadius: 22, padding: 32, alignItems: 'center', marginTop: 24, gap: 12 },
+  noCardBox: { borderRadius: 24, padding: 26, alignItems: 'center', marginTop: 18, gap: 10 },
+  noCardIcon: { width: 64, height: 64, borderRadius: 20, backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  benefits: { alignSelf: 'stretch', marginTop: 8, gap: 9 },
+  benefit: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  benefitText: { fontFamily: Fonts.lexend.regular, fontSize: 12 },
+  getCardBtn: { marginTop: 12, backgroundColor: Colors.gold, borderRadius: Radius.full, paddingVertical: 14, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  getCardText: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, color: '#000' },
   noCardTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 18 },
   noCardSub: { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center', lineHeight: 20 },
   card: { height: 190, borderRadius: 22, overflow: 'hidden', marginBottom: 24, ...Shadow.gold },
@@ -204,10 +216,10 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   cardNumber: { fontFamily: Fonts.lexend.semiBold, fontSize: 17, color: '#fff', letterSpacing: 3 },
   cardBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  cardHolderLabel: { fontFamily: Fonts.lexend.regular, fontSize: 8, color: 'rgba(255,255,255,0.45)', letterSpacing: 1.5, textTransform: 'uppercase' },
+  cardHolderLabel: { fontFamily: Fonts.lexend.regular, fontSize: 10, color: 'rgba(255,255,255,0.45)', letterSpacing: 1.5, textTransform: 'uppercase' },
   cardHolderName: { fontFamily: Fonts.lexend.bold, fontSize: 13, color: '#fff', letterSpacing: 1 },
   cardBadge: { backgroundColor: Colors.gold + '22', borderWidth: 1, borderColor: Colors.gold + '55', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4 },
-  cardBadgeText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: Colors.gold },
+  cardBadgeText: { fontFamily: Fonts.lexend.bold, fontSize: 12, color: Colors.gold },
   tapArea: { alignItems: 'center', marginBottom: 20, paddingVertical: 8 },
   rippleWrap: { width: 90, height: 90, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   ripple: { position: 'absolute', width: 90, height: 90, borderRadius: 45, borderWidth: 1.5, borderColor: Colors.gold },
@@ -221,10 +233,10 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   statusDot: { width: 8, height: 8, borderRadius: 4 },
   statusText: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
   manageBtn: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 9, backgroundColor: Colors.goldDim, borderWidth: 1, borderColor: Colors.gold + '40' },
-  manageBtnText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: Colors.gold },
+  manageBtnText: { fontFamily: Fonts.lexend.bold, fontSize: 12, color: Colors.gold },
   infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 15 },
-  infoLabel: { fontFamily: Fonts.lexend.regular, fontSize: 11.5 },
-  infoValue: { fontFamily: Fonts.lexend.bold, fontSize: 12.5 },
+  infoLabel: { fontFamily: Fonts.lexend.regular, fontSize: 12 },
+  infoValue: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
   actionBtns: { gap: 9, marginTop: 11 },
   btnGhost: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: Radius.lg, paddingVertical: 16 },
   btnGhostText: { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },

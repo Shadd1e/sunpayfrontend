@@ -1,413 +1,300 @@
 /**
  * app/services/cable.tsx
- * Dedicated Cable TV subscription screen.
- * — Provider as compact branded cards (DSTV / GOtv / Startimes)
- * — Smart card number input
- * — Plans fetched from VTPass, grouped by package tier
- * — 2-col compact plan cards, not a list
- * — Spring screen entry
+ * Provider → smartcard/IUC → package (tabbed by tier) → phone → pay with → review → pay.
  */
-import { useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView,
-  TextInput, ActivityIndicator, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
+import { Colors, Fonts, Radius, Type, Space } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon from '../../components/Icon';
 import Skeleton from '../../components/Skeleton';
 import { wallet } from '../../lib/api';
 import { logger } from '../../lib/logger';
-import { callVtpass, fetchVtpassVariations, CABLE_PROVIDERS, Feedback, type Plan, type PlanGroup } from './_shared';
+import { hapticSelect } from '../../lib/haptics';
+import {
+  BillScreen, Section, Field, BalanceLine, PrimaryButton, OptionTile,
+  useCheckout, Checkout, vtpassResult, phoneError,
+} from '../../components/BillKit';
+import {
+  callVtpass, fetchVtpassVariations, CABLE_PROVIDERS, CableLogo, BillPaymentPicker, billMethodLabel,
+  type Plan, type BillPayMethod,
+} from './_shared';
 
-// Group cable plans by package tier name
-function groupCablePlans(plans: Plan[]): PlanGroup[] {
-  const TIERS = [
-    { title: 'Premium',      emoji: '⭐', keywords: ['premium', 'asia'] },
-    { title: 'Compact Plus', emoji: '🔝', keywords: ['compact plus', 'compactplus'] },
-    { title: 'Compact',      emoji: '📺', keywords: ['compact'] },
-    { title: 'Confam',       emoji: '✅', keywords: ['confam'] },
-    { title: 'Yanga',        emoji: '🎯', keywords: ['yanga'] },
-    { title: 'Padi',         emoji: '🤝', keywords: ['padi'] },
-    { title: 'Smallie',      emoji: '🌱', keywords: ['smallie'] },
-    { title: 'Access',       emoji: '🔑', keywords: ['access'] },
-    { title: 'Supa',         emoji: '💪', keywords: ['supa'] },
-    { title: 'Great',        emoji: '🌟', keywords: ['great'] },
-    { title: 'Lite',         emoji: '🔅', keywords: ['lite'] },
-    { title: 'Max',          emoji: '🔆', keywords: ['max'] },
-    { title: 'Smart',        emoji: '💡', keywords: ['smart'] },
-    { title: 'Basic',        emoji: '📦', keywords: ['basic', 'antenna'] },
-    { title: 'Add-ons',      emoji: '➕', keywords: ['add-on', 'addon', 'extra'] },
+/** Group cable packages by tier name (Premium, Compact, Jolli, …). */
+function groupCablePlans(plans: Plan[]): { title: string; plans: Plan[] }[] {
+  const TIERS: { title: string; keywords: string[] }[] = [
+    { title: 'Premium',      keywords: ['premium', 'asia'] },
+    { title: 'Compact Plus', keywords: ['compact plus', 'compactplus'] },
+    { title: 'Compact',      keywords: ['compact'] },
+    { title: 'Confam',       keywords: ['confam'] },
+    { title: 'Yanga',        keywords: ['yanga'] },
+    { title: 'Padi',         keywords: ['padi'] },
+    { title: 'Smallie',      keywords: ['smallie'] },
+    { title: 'Access',       keywords: ['access'] },
+    { title: 'Supa',         keywords: ['supa'] },
+    { title: 'Great',        keywords: ['great'] },
+    { title: 'Lite',         keywords: ['lite'] },
+    { title: 'Max',          keywords: ['max'] },
+    { title: 'Smart',        keywords: ['smart'] },
+    { title: 'Basic',        keywords: ['basic', 'antenna', 'nova'] },
+    { title: 'Add-ons',      keywords: ['add-on', 'addon', 'extra'] },
   ];
-
-  const groups: Record<string, { emoji: string; plans: Plan[] }> = {};
+  const groups: Record<string, Plan[]> = {};
   const assigned = new Set<string>();
-
   for (const tier of TIERS) {
     for (const plan of plans) {
+      if (assigned.has(plan.code)) continue;
       const lower = plan.label.toLowerCase();
       if (tier.keywords.some(k => lower.includes(k))) {
-        if (!groups[tier.title]) groups[tier.title] = { emoji: tier.emoji, plans: [] };
-        groups[tier.title].plans.push(plan);
+        (groups[tier.title] ??= []).push(plan);
         assigned.add(plan.code);
       }
     }
   }
-
   const others = plans.filter(p => !assigned.has(p.code));
-  if (others.length > 0) groups['Other'] = { emoji: '📋', plans: others };
+  if (others.length) groups['Other'] = others;
+  return [...TIERS.map(t => t.title), 'Other']
+    .filter(t => groups[t]?.length)
+    .map(t => ({ title: t, plans: groups[t].sort((a, b) => a.amount - b.amount) }));
+}
 
-  return [...TIERS, { title: 'Other', emoji: '📋', keywords: [] }]
-    .filter(t => groups[t.title]?.plans.length)
-    .map(t => ({ title: t.title, emoji: groups[t.title].emoji, plans: groups[t.title].plans }));
+function cleanPlanName(label: string) {
+  return label.replace(/\s*[-—]\s*N?₦?[\d,.]+\s*$/, '').trim();
 }
 
 export default function CableScreen() {
-  const router      = useRouter();
-  const { colors }  = useTheme();
+  const router = useRouter();
+  const { colors } = useTheme();
+  const checkout = useCheckout();
 
-  const [provider, setProvider]         = useState(CABLE_PROVIDERS[0]);
-  const [card, setCard]                 = useState('');
-  const [phone, setPhone]               = useState('');
-  const [planGroups, setPlanGroups]     = useState<PlanGroup[]>([]);
-  const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
-  const [fetchingPlans, setFetchingPlans] = useState(false);
-  const [plansError, setPlansError]     = useState('');
-  const [balance, setBalance]           = useState<number | null>(null);
-  const [loading, setLoading]           = useState(false);
-  const [error, setError]               = useState('');
-  const [success, setSuccess]           = useState('');
-
-  // ── Animations ─────────────────────────────────────────────────────────────
-  const screenSlide    = useRef(new Animated.Value(32)).current;
-  const screenOpacity  = useRef(new Animated.Value(0)).current;
-  const plansOpacity   = useRef(new Animated.Value(0)).current;
-  const providerAnims  = useRef(CABLE_PROVIDERS.map(() => new Animated.Value(0))).current;
+  const [provider, setProvider]   = useState(CABLE_PROVIDERS[0]);
+  const [card, setCard]           = useState('');
+  const [phone, setPhone]         = useState('');
+  const [groups, setGroups]       = useState<{ title: string; plans: Plan[] }[]>([]);
+  const [activeGroup, setActiveGroup] = useState('');
+  const [plan, setPlan]           = useState<Plan | null>(null);
+  const [fetching, setFetching]   = useState(false);
+  const [plansError, setPlansError] = useState('');
+  const [payMethod, setPayMethod] = useState<BillPayMethod>('suncredits');
+  const [balance, setBalance]     = useState<number | null>(null);
+  const [attempted, setAttempted] = useState(false);
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.spring(screenSlide,   { toValue: 0, tension: 50, friction: 9, useNativeDriver: true }),
-      Animated.timing(screenOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
-    ]).start();
-    Animated.stagger(60, providerAnims.map(a =>
-      Animated.spring(a, { toValue: 1, tension: 55, friction: 8, useNativeDriver: true })
-    )).start();
-    wallet.get().then(({ data }) => { if (data) setBalance(data.balance); }).catch(() => {});
-    // Auto-load plans for default provider
+    refreshBalance();
     loadPlans(CABLE_PROVIDERS[0].id);
   }, []);
 
-  async function loadPlans(providerId: string) {
-    setFetchingPlans(true);
-    setPlansError('');
-    setPlanGroups([]);
-    setSelectedPlan(null);
-    plansOpacity.setValue(0);
-    try {
-      const plans = await fetchVtpassVariations(providerId);
-      if (plans.length === 0) {
-        setPlansError('No plans available right now. Try again.');
-      } else {
-        setPlanGroups(groupCablePlans(plans));
-        Animated.timing(plansOpacity, { toValue: 1, duration: 350, useNativeDriver: true }).start();
-      }
-    } catch {
-      setPlansError('Could not load plans. Check your connection.');
-    }
-    setFetchingPlans(false);
+  function refreshBalance() {
+    wallet.get().then(({ data }) => { if (data) setBalance(data.balance); }).catch(() => {});
   }
 
-  function selectProvider(p: typeof CABLE_PROVIDERS[0]) {
+  async function loadPlans(providerId: string) {
+    setFetching(true);
+    setPlansError('');
+    setGroups([]);
+    setPlan(null);
+    try {
+      const plans = await fetchVtpassVariations(providerId);
+      if (!plans.length) setPlansError('No packages are available right now.');
+      else {
+        const g = groupCablePlans(plans);
+        setGroups(g);
+        setActiveGroup(g[0]?.title ?? '');
+      }
+    } catch {
+      setPlansError('Couldn’t load packages. Check your connection and try again.');
+    }
+    setFetching(false);
+  }
+
+  function selectProvider(p: typeof CABLE_PROVIDERS[number]) {
+    if (p.id === provider.id) return;
     setProvider(p);
-    setSelectedPlan(null);
     loadPlans(p.id);
   }
 
-  async function handleRenew() {
-    setError(''); setSuccess('');
-    const c  = card.trim();
-    const ph = phone.trim().replace(/\s/g, '');
+  const cardDigits  = card.replace(/\D/g, '');
+  const phoneDigits = phone.replace(/\D/g, '');
+  const amount      = plan?.amount ?? null;
+  const fromWallet  = payMethod === 'suncredits';
+  const visible     = groups.find(g => g.title === activeGroup)?.plans ?? [];
 
-    if (!c)                                              { setError('Enter your SmartCard / IUC number.'); return; }
-    if (!selectedPlan)                                   { setError('Select a subscription plan.'); return; }
-    if (ph.length !== 11)                                { setError('Enter a valid 11-digit phone number.'); return; }
-    if (balance !== null && balance < selectedPlan.amount) {
-      setError(`Insufficient balance. You have ${balance.toLocaleString('en-NG')} SC.`); return;
-    }
+  const errors = {
+    card:  cardDigits.length < 10 ? 'Smartcard / IUC numbers are at least 10 digits.' : undefined,
+    plan:  plan ? undefined : 'Pick a package.',
+    phone: phoneError(phone),
+  };
+  const valid = !errors.card && !errors.plan && !errors.phone;
+  const short = fromWallet && balance !== null && amount !== null && amount > balance;
 
-    setLoading(true);
-    logger.transaction('Cable TV renewal initiated', { provider: provider.id, card: c, plan: selectedPlan.code, amount: selectedPlan.amount });
-    try {
-      const result = await callVtpass({
-        service_id: provider.id, phone: ph, amount: selectedPlan.amount,
-        billersCode: c, variation_code: selectedPlan.code,
-      });
-      if (result?.error) {
-        const msg = String(result.error);
-        setError(msg || 'Renewal failed. Please try again.');
-        logger.error('Cable TV renewal failed', msg);
-      } else {
-        const ref = String(result?.reference ?? '');
-        setSuccess(`${provider.label} renewed!${ref ? ` Ref: ${ref}` : ''}`);
-        logger.transaction('Cable TV renewal successful', { ref });
-        setCard(''); setPhone(''); setSelectedPlan(null);
-        const { data } = await wallet.get();
-        if (data) setBalance(data.balance);
-      }
-    } catch {
-      setError('Something went wrong. Please try again.');
-    }
-    setLoading(false);
+  function onContinue() {
+    setAttempted(true);
+    if (!valid || short) return;
+    checkout.open();
   }
 
-  const s = styles(colors);
-  const balDisplay = balance !== null ? balance.toLocaleString('en-NG') : '—';
+  const summary = useMemo(() => (valid && plan ? {
+    title: `${provider.label} · ${cleanPlanName(plan.label)}`,
+    amount: plan.amount,
+    media: <CableLogo providerId={provider.id} size={56} />,
+    rows: [
+      { label: 'Smartcard / IUC', value: cardDigits },
+      { label: 'Package', value: cleanPlanName(plan.label) },
+      { label: 'Phone number', value: phoneDigits },
+    ],
+    payWith: billMethodLabel(payMethod),
+    fromWallet,
+    confirmLabel: fromWallet ? undefined : `Continue to ${billMethodLabel(payMethod).toLowerCase()}`,
+  } : null), [valid, plan, provider, cardDigits, phoneDigits, payMethod]);
+
+  async function execute() {
+    if (!fromWallet) {
+      router.push({
+        pathname: payMethod === 'paystack' ? '/bill-pay/flutterwave' : '/bill-pay/crypto',
+        params: {
+          billType: 'cable', service_id: provider.id, amount: String(plan!.amount),
+          billersCode: cardDigits, variation_code: plan!.code, phone: phoneDigits,
+        },
+      });
+      return null;
+    }
+    logger.transaction('Cable initiated', { provider: provider.id, card: cardDigits, plan: plan!.code, amount: plan!.amount });
+    const raw = await callVtpass({
+      service_id: provider.id, phone: phoneDigits, amount: plan!.amount,
+      billersCode: cardDigits, variation_code: plan!.code,
+    });
+    const r = vtpassResult(raw, 'Subscription failed. Please try again.');
+    r.ok ? logger.transaction('Cable success', { ref: r.reference }) : logger.error('Cable failed', r.message);
+    refreshBalance();
+    return r;
+  }
 
   return (
-    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Animated.View style={[{ flex: 1 }, { opacity: screenOpacity, transform: [{ translateY: screenSlide }] }]}>
-
-        {/* ── Header ── */}
-        <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => router.back()} activeOpacity={0.7}>
-            <Icon name="chevron-left" size={20} color={colors.text} strokeWidth={2.5} />
-          </TouchableOpacity>
-          <Text style={[s.title, { color: colors.text }]}>Cable TV</Text>
-          <View style={s.balPill}>
-            <Text style={s.balPillText}>{balDisplay} SC</Text>
-          </View>
+    <BillScreen
+      title="Cable TV"
+      balance={balance}
+      footer={
+        <>
+          <BalanceLine balance={balance} amount={amount} show={fromWallet} />
+          <PrimaryButton
+            label={plan ? `Continue · ₦${plan.amount.toLocaleString('en-NG')}` : 'Continue'}
+            onPress={onContinue}
+          />
+        </>
+      }
+    >
+      <Section label="Provider">
+        <View style={{ flexDirection: 'row', gap: Space.sm }}>
+          {CABLE_PROVIDERS.map(p => (
+            <OptionTile
+              key={p.id}
+              selected={provider.id === p.id}
+              onPress={() => selectProvider(p)}
+              title={p.label}
+              media={<CableLogo providerId={p.id} size={36} />}
+              style={{ flex: 1, alignItems: 'center' }}
+            />
+          ))}
         </View>
+      </Section>
 
-        <ScrollView
-          contentContainerStyle={s.scroll}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
+      <Section label="Smartcard / IUC number">
+        <Field
+          value={card}
+          onChangeText={t => setCard(t.replace(/\D/g, ''))}
+          placeholder="e.g. 7012345678"
+          keyboardType="number-pad"
+          maxLength={12}
+          accessibilityLabel="Smartcard or IUC number"
+          error={attempted ? errors.card : undefined}
+        />
+      </Section>
 
-          {/* ── Provider cards ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>SELECT PROVIDER</Text>
-            <View style={s.providerRow}>
-              {CABLE_PROVIDERS.map((p, i) => {
-                const active = provider.id === p.id;
-                return (
-                  <Animated.View
-                    key={p.id}
-                    style={{ flex: 1, opacity: providerAnims[i], transform: [{ scale: providerAnims[i] }] }}
-                  >
+      <Section label="Package">
+        {fetching && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm }}>
+            {[0, 1, 2, 3].map(i => <Skeleton key={i} width="48.5%" height={92} radius={Radius.lg} />)}
+          </View>
+        )}
+
+        {!!plansError && !fetching && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Space.md, padding: Space.lg, borderRadius: Radius.lg, backgroundColor: colors.bg3 }}>
+            <Icon name="alert" size={18} color={colors.text3} />
+            <Text style={[Type.caption, { color: colors.text2, flex: 1 }]}>{plansError}</Text>
+            <TouchableOpacity onPress={() => loadPlans(provider.id)} accessibilityRole="button">
+              <Text style={[Type.label, { color: Colors.gold }]}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {!fetching && groups.length > 0 && (
+          <>
+            {groups.length > 1 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Space.sm, paddingBottom: Space.md }}>
+                {groups.map(g => {
+                  const active = g.title === activeGroup;
+                  return (
                     <TouchableOpacity
-                      style={[
-                        s.providerCard,
-                        { backgroundColor: active ? Colors.goldDim : colors.card },
-                        active && { borderColor: Colors.gold, borderWidth: 1.5 },
-                      ]}
-                      onPress={() => selectProvider(p)}
-                      activeOpacity={0.75}
+                      key={g.title}
+                      onPress={() => { hapticSelect(); setActiveGroup(g.title); }}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      style={{ paddingHorizontal: Space.lg, paddingVertical: 9, borderRadius: Radius.full, backgroundColor: active ? colors.text : colors.bg3 }}
                     >
-                      <Text style={[s.providerLabel, { color: active ? Colors.gold : colors.text }]}>
-                        {p.label}
-                      </Text>
-                      {active && <View style={s.providerDot} />}
+                      <Text style={{ fontFamily: Fonts.lexend.bold, fontSize: 13, color: active ? colors.bg : colors.text2 }}>{g.title}</Text>
                     </TouchableOpacity>
-                  </Animated.View>
+                  );
+                })}
+              </ScrollView>
+            )}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm }}>
+              {visible.map((p, idx) => {
+                const months = p.label.match(/(\d+)\s*month/i)?.[1];
+                return (
+                  <OptionTile
+                    key={`${p.code}-${idx}`}
+                    selected={plan?.code === p.code}
+                    onPress={() => setPlan(plan?.code === p.code ? null : p)}
+                    title={cleanPlanName(p.label)}
+                    subtitle={months ? `${months} month${months === '1' ? '' : 's'}` : undefined}
+                    a11yLabel={`${cleanPlanName(p.label)} for ${p.amount} naira`}
+                    style={{ width: '48.5%', minHeight: 100 }}
+                    footer={
+                      <Text style={{ fontFamily: Fonts.lexend.extraBold, fontSize: 15, color: Colors.gold, marginTop: 'auto' }}>
+                        ₦{p.amount.toLocaleString('en-NG')}
+                      </Text>
+                    }
+                  />
                 );
               })}
             </View>
-          </View>
+            {attempted && errors.plan && <Text style={[Type.caption, { color: Colors.red, marginTop: Space.sm }]}>{errors.plan}</Text>}
+          </>
+        )}
+      </Section>
 
-          {/* ── Card number ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>SMARTCARD / IUC NUMBER</Text>
-            <TextInput
-              style={[s.input, { backgroundColor: colors.bg3, color: colors.text }]}
-              value={card}
-              onChangeText={setCard}
-              placeholder="1234567890"
-              placeholderTextColor={colors.text3}
-              keyboardType="numeric"
-            />
-          </View>
+      <Section label="Phone number">
+        <Field
+          value={phone}
+          onChangeText={t => setPhone(t.replace(/[^\d+]/g, ''))}
+          placeholder="0801 234 5678"
+          keyboardType="phone-pad"
+          maxLength={11}
+          accessibilityLabel="Phone number"
+          error={attempted ? errors.phone : undefined}
+        />
+      </Section>
 
-          {/* ── Phone number ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>PHONE NUMBER</Text>
-            <TextInput
-              style={[s.input, { backgroundColor: colors.bg3, color: colors.text }]}
-              value={phone}
-              onChangeText={setPhone}
-              placeholder="08012345678"
-              placeholderTextColor={colors.text3}
-              keyboardType="phone-pad"
-              maxLength={11}
-            />
-          </View>
+      <BillPaymentPicker value={payMethod} onChange={setPayMethod} />
 
-          {/* ── Plans loading skeleton ── */}
-          {fetchingPlans && (
-            <View style={s.skeletonWrap}>
-              <Skeleton width="40%" height={11} radius={4} style={{ marginBottom: 14 }} />
-              <View style={s.planGrid}>
-                {[1,2,3,4,5,6].map(i => (
-                  <Skeleton key={i} width="48%" height={72} radius={16} />
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* ── Plans error ── */}
-          {!!plansError && !fetchingPlans && (
-            <View style={[s.plansErrorBox, { backgroundColor: colors.bg3 }]}>
-              <Icon name="alert" size={16} color={colors.text3} />
-              <Text style={[s.plansErrorText, { color: colors.text3 }]}>{plansError}</Text>
-              <TouchableOpacity onPress={() => loadPlans(provider.id)} activeOpacity={0.8}>
-                <Text style={{ color: Colors.gold, fontFamily: Fonts.lexend.bold, fontSize: 12 }}>Retry</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* ── Grouped plan cards ── */}
-          {!fetchingPlans && planGroups.length > 0 && (
-            <Animated.View style={{ opacity: plansOpacity }}>
-              <Text style={[s.label, { color: colors.text3, marginBottom: 12 }]}>SELECT PLAN</Text>
-              {planGroups.map(group => (
-                <View key={group.title} style={s.groupWrap}>
-                  <Text style={[s.groupTitle, { color: colors.text }]}>
-                    {group.emoji} {group.title}
-                  </Text>
-                  <View style={s.planGrid}>
-                    {group.plans.map((plan, idx) => {
-                      const selected = selectedPlan?.code === plan.code;
-                      // Extract duration from label
-                      const monthMatch = plan.label.match(/(\d+)\s*month/i);
-                      const duration = monthMatch ? `${monthMatch[1]} month${Number(monthMatch[1]) > 1 ? 's' : ''}` : '';
-                      const shortLabel = plan.label.replace(/\s*—\s*₦[\d,]+/, '').trim();
-
-                      return (
-                        <TouchableOpacity
-                          key={`${plan.code}-${idx}`}
-                          style={[
-                            s.planCard,
-                            { backgroundColor: selected ? Colors.goldDim : colors.card },
-                            selected && { borderColor: Colors.gold, borderWidth: 1.5 },
-                          ]}
-                          onPress={() => setSelectedPlan(selected ? null : plan)}
-                          activeOpacity={0.75}
-                        >
-                          <Text style={[s.planName, { color: selected ? Colors.gold : colors.text }]} numberOfLines={2}>
-                            {shortLabel}
-                          </Text>
-                          {!!duration && (
-                            <Text style={[s.planDuration, { color: selected ? Colors.gold + 'BB' : colors.text3 }]}>
-                              {duration}
-                            </Text>
-                          )}
-                          <Text style={[s.planPrice, { color: selected ? Colors.gold : colors.text2 }]}>
-                            ₦{plan.amount.toLocaleString()}
-                          </Text>
-                          {selected && (
-                            <View style={s.selectedTick}>
-                              <Icon name="check" size={10} color="#000" />
-                            </View>
-                          )}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              ))}
-            </Animated.View>
-          )}
-
-          {planGroups.length > 0 && (
-            <Text style={[s.balNote, { color: colors.text3 }]}>
-              Balance: <Text style={{ color: Colors.gold, fontFamily: Fonts.lexend.bold }}>{balDisplay} SC</Text>
-            </Text>
-          )}
-
-          <Feedback error={error} success={success} />
-
-          {(planGroups.length > 0 || selectedPlan) && (
-            <TouchableOpacity
-              style={[s.btn, (!selectedPlan || loading) && { opacity: 0.5 }]}
-              onPress={handleRenew}
-              disabled={loading || !selectedPlan}
-              activeOpacity={0.85}
-            >
-              {loading
-                ? <ActivityIndicator color="#000" />
-                : <Text style={s.btnText}>
-                    {selectedPlan
-                      ? `Renew ${provider.label} — ₦${selectedPlan.amount.toLocaleString()}`
-                      : 'Select a plan'}
-                  </Text>
-              }
-            </TouchableOpacity>
-          )}
-
-        </ScrollView>
-      </Animated.View>
-    </KeyboardAvoidingView>
+      <Checkout
+        checkout={checkout}
+        summary={summary}
+        balance={balance}
+        execute={execute}
+        onDone={() => { setPlan(null); setAttempted(false); }}
+      />
+    </BillScreen>
   );
 }
-
-const styles = (colors: typeof Colors.dark) => StyleSheet.create({
-  root:   { flex: 1, backgroundColor: colors.bg },
-  header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 20, paddingTop: 56, paddingBottom: 18, gap: 12,
-  },
-  backBtn: {
-    width: 38, height: 38, borderRadius: 12,
-    backgroundColor: colors.bg3, alignItems: 'center', justifyContent: 'center',
-  },
-  title:       { fontFamily: Fonts.lexend.extraBold, fontSize: 22, flex: 1, letterSpacing: -0.5 },
-  balPill:     { backgroundColor: Colors.goldDim, borderRadius: Radius.full, paddingHorizontal: 12, paddingVertical: 6 },
-  balPillText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: Colors.gold },
-
-  scroll:    { paddingHorizontal: 20, paddingBottom: 48 },
-  fieldWrap: { marginBottom: 22 },
-  label:     { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 8 },
-
-  providerRow: { flexDirection: 'row', gap: 10 },
-  providerCard: {
-    flex: 1, paddingVertical: 18, borderRadius: 18,
-    alignItems: 'center', justifyContent: 'center', gap: 6,
-  },
-  providerLabel: { fontFamily: Fonts.lexend.extraBold, fontSize: 13 },
-  providerDot:   { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.gold },
-
-  input: {
-    borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 16,
-    fontFamily: Fonts.lexend.regular, fontSize: 15,
-  },
-
-  skeletonWrap:   { marginBottom: 20 },
-  plansErrorBox:  { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: Radius.lg, marginBottom: 16 },
-  plansErrorText: { fontFamily: Fonts.lexend.regular, fontSize: 12, flex: 1 },
-
-  groupWrap:  { marginBottom: 22 },
-  groupTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, marginBottom: 10, letterSpacing: -0.2 },
-
-  planGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  planCard: {
-    width: '48%', borderRadius: 18, padding: 14,
-    minHeight: 80, justifyContent: 'space-between', position: 'relative',
-  },
-  planName:     { fontFamily: Fonts.lexend.bold, fontSize: 12, lineHeight: 16 },
-  planDuration: { fontFamily: Fonts.lexend.regular, fontSize: 10, marginTop: 2 },
-  planPrice:    { fontFamily: Fonts.lexend.extraBold, fontSize: 13, marginTop: 4 },
-  selectedTick: {
-    position: 'absolute', top: 10, right: 10,
-    width: 18, height: 18, borderRadius: 9,
-    backgroundColor: Colors.gold, alignItems: 'center', justifyContent: 'center',
-  },
-
-  balNote: { fontFamily: Fonts.lexend.semiBold, fontSize: 11.5, marginBottom: 14, marginTop: 4 },
-
-  btn: {
-    backgroundColor: Colors.gold, borderRadius: Radius.full,
-    paddingVertical: 18, alignItems: 'center', ...Shadow.gold,
-  },
-  btnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 15, color: '#000', letterSpacing: 0.3 },
-});

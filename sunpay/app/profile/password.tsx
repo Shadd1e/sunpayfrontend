@@ -168,7 +168,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   infoBox:      { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 13, borderWidth: 1, marginBottom: 24 },
   infoText:     { fontFamily: Fonts.lexend.regular, fontSize: 12, color: Colors.gold, flex: 1, lineHeight: 18 },
   fieldWrap:    { marginBottom: 16 },
-  label:        { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 7 },
+  label:        { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2, marginBottom: 7 },
   inputRow:     { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: Radius.md, paddingRight: 12 },
   input:        { flex: 1, paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14 },
   eyeBtn:       { padding: 4 },

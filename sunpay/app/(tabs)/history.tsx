@@ -1,37 +1,15 @@
 import React, { useRef, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView,
-  Modal, Share,
 } from 'react-native';
 import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon, { IconName } from '../../components/Icon';
 import { SkeletonRow } from '../../components/Skeleton';
 import { transactions, supabase } from '../../lib/api';
+import ReceiptModal, { txIcon, txAmount, fmtFull, txLabel, txTitle } from '../../components/ReceiptModal';
 
-const FILTERS = ['All', 'Car Wash', 'Airtime', 'Bills', 'Top Up'];
-
-function txIcon(type: string): { icon: IconName; color: string } {
-  switch (type) {
-    case 'nfc_tap':      return { icon: 'nfc',        color: Colors.red   };
-    case 'topup':        return { icon: 'arrow-down',  color: Colors.green };
-    case 'transfer_out': return { icon: 'arrow-up',    color: Colors.red   };
-    case 'transfer_in':  return { icon: 'arrow-down',  color: Colors.green };
-    case 'airtime':      return { icon: 'phone',        color: Colors.red   };
-    case 'electricity':  return { icon: 'bulb',         color: Colors.red   };
-    case 'cable_tv':     return { icon: 'tv',           color: Colors.red   };
-    case 'data':         return { icon: 'sim',          color: Colors.red   };
-    default:             return { icon: 'transfer',      color: Colors.gold  };
-  }
-}
-
-function txAmount(tx: any): { text: string; color: string } {
-  const amt = Math.abs(tx.amount ?? 0);
-  const isCredit = tx.type === 'topup' || tx.type === 'transfer_in';
-  return isCredit
-    ? { text: `+${amt.toLocaleString()} SC`, color: Colors.green }
-    : { text: `-₦${amt.toLocaleString()}`,   color: Colors.red   };
-}
+const FILTERS = ['All', 'Money', 'Services', 'Card'];
 
 function groupByDate(txs: any[]): { group: string; items: any[] }[] {
   const now = new Date();
@@ -53,92 +31,6 @@ function fmtTime(tx: any): string {
   const d = new Date(tx.created_at);
   return d.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: true });
 }
-
-function fmtFull(tx: any): string {
-  const d = new Date(tx.created_at);
-  return d.toLocaleDateString('en-NG', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
-    + ' · ' + d.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: true });
-}
-
-function txLabel(type: string): string {
-  const map: Record<string, string> = {
-    nfc_tap: 'NFC Car Wash', topup: 'Top Up', transfer_out: 'Transfer Sent',
-    transfer_in: 'Transfer Received', airtime: 'Airtime', electricity: 'Electricity',
-    cable_tv: 'Cable TV', data: 'Data Bundle',
-  };
-  return map[type] ?? type;
-}
-
-function ReceiptModal({ tx, visible, onClose, colors }: { tx: any; visible: boolean; onClose: () => void; colors: any }) {
-  if (!tx) return null;
-  const { icon, color } = txIcon(tx.type);
-  const { text: amtText, color: amtColor } = txAmount(tx);
-  const s = receiptStyles(colors);
-
-  async function handleShare() {
-    try {
-      await Share.share({
-        message: `SunPay Receipt\n${txLabel(tx.type)}\n${amtText}\n${fmtFull(tx)}\nRef: ${tx.id?.slice(0, 8) ?? '—'}`,
-      });
-    } catch (_) {}
-  }
-
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={s.overlay}>
-        <View style={s.sheet}>
-          <View style={s.handle} />
-          <View style={[s.iconCircle, { backgroundColor: color + '20' }]}>
-            <Icon name={icon} size={28} color={color} />
-          </View>
-          <Text style={[s.type, { color: colors.text }]}>{txLabel(tx.type)}</Text>
-          <Text style={[s.amount, { color: amtColor }]}>{amtText}</Text>
-          <View style={[s.divider, { backgroundColor: colors.border }]} />
-          <View style={s.rows}>
-            {[
-              ['Description', tx.description || tx.type],
-              ['Date & Time', fmtFull(tx)],
-              ['Reference', tx.id?.slice(0, 16) ?? '—'],
-              ['Status', 'Completed'],
-            ].map(([label, val]) => (
-              <View key={label} style={s.row}>
-                <Text style={[s.rowLabel, { color: colors.text3 }]}>{label}</Text>
-                <Text style={[s.rowVal, { color: colors.text }]}>{val}</Text>
-              </View>
-            ))}
-          </View>
-          <View style={[s.divider, { backgroundColor: colors.border }]} />
-          <View style={s.actions}>
-            <TouchableOpacity style={[s.actionBtn, { backgroundColor: Colors.gold, ...Shadow.gold }]} onPress={handleShare} activeOpacity={0.85}>
-              <Icon name="share" size={16} color="#000" />
-              <Text style={s.actionBtnText}>Share</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[s.actionBtn, { backgroundColor: colors.bg3 }]} onPress={onClose} activeOpacity={0.8}>
-              <Text style={[s.actionBtnText, { color: colors.text }]}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-const receiptStyles = (colors: typeof Colors.light) => StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 44, alignItems: 'center' },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: 24 },
-  iconCircle: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  type: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, letterSpacing: -0.2 },
-  amount: { fontFamily: Fonts.lexend.extraBold, fontSize: 30, letterSpacing: -1, marginTop: 4, marginBottom: 20 },
-  divider: { height: StyleSheet.hairlineWidth, alignSelf: 'stretch', marginVertical: 16 },
-  rows: { alignSelf: 'stretch', gap: 12 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  rowLabel: { fontFamily: Fonts.lexend.regular, fontSize: 12 },
-  rowVal: { fontFamily: Fonts.lexend.bold, fontSize: 12, maxWidth: '60%', textAlign: 'right' },
-  actions: { flexDirection: 'row', gap: 12, alignSelf: 'stretch', marginTop: 8 },
-  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 13, borderRadius: Radius.full },
-  actionBtnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, color: '#000' },
-});
 
 export default function HistoryScreen() {
   const { colors } = useTheme();
@@ -176,13 +68,19 @@ export default function HistoryScreen() {
     return () => { sub?.unsubscribe(); };
   }, []);
 
-  const grouped = groupByDate(txList);
+  const filteredTx = txList.filter((tx: any) => {
+    if (filter === 'All') return true;
+    if (filter === 'Money') return ['topup', 'transfer_in', 'transfer_out'].includes(tx.type);
+    if (filter === 'Card') return tx.type === 'nfc_tap' || tx.type === 'card_payment';
+    return ['airtime', 'data', 'electricity', 'cable_tv', 'bill_payment', 'autowash'].includes(tx.type);
+  });
+  const grouped = groupByDate(filteredTx);
   const s = styles(colors);
 
   return (
     <View style={s.root}>
       <View style={s.header}>
-        <Text style={s.title}>History</Text>
+        <Text style={s.title}>Activity</Text>
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterScroll}>
@@ -216,7 +114,7 @@ export default function HistoryScreen() {
           <View style={s.emptyState}>
             <Icon name="history" size={40} color={colors.text3} />
             <Text style={[s.emptyTitle, { color: colors.text }]}>No Transactions Yet</Text>
-            <Text style={[s.emptyBody, { color: colors.text3 }]}>Your transaction history will appear here once you start using SunPay.</Text>
+            <Text style={[s.emptyBody, { color: colors.text3 }]}>Your SunPay activity will appear here once you make your first transaction.</Text>
           </View>
         ) : (
           grouped.map(group => (
@@ -224,8 +122,8 @@ export default function HistoryScreen() {
               <Text style={s.groupLabel}>{group.group}</Text>
               <View style={s.txList}>
                 {group.items.map((tx: any) => {
-                  const { icon, color } = txIcon(tx.type);
-                  const { text: amtText, color: amtColor } = txAmount(tx);
+                  const { icon, color } = txIcon(tx);
+                  const { text: amtText, color: amtColor } = txAmount(tx, colors.text);
                   return (
                     <TouchableOpacity
                       key={tx.id}
@@ -237,7 +135,7 @@ export default function HistoryScreen() {
                         <Icon name={icon} size={18} color={color} />
                       </View>
                       <View style={s.txInfo}>
-                        <Text style={[s.txName, { color: colors.text }]}>{tx.description || tx.type}</Text>
+                        <Text style={[s.txName, { color: colors.text }]}>{txTitle(tx)}</Text>
                         <Text style={[s.txDate, { color: colors.text3 }]}>{fmtTime(tx)}</Text>
                       </View>
                       <Text style={[s.txAmount, { color: amtColor }]}>{amtText}</Text>
@@ -269,16 +167,16 @@ const styles = (colors: typeof Colors.light) =>
     filterRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 20 },
     chip: { paddingHorizontal: 16, paddingVertical: 7, borderRadius: Radius.full, backgroundColor: colors.bg3 },
     chipActive: { backgroundColor: Colors.gold },
-    chipText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: colors.text2 },
+    chipText: { fontFamily: Fonts.lexend.bold, fontSize: 12, color: colors.text2 },
     chipTextActive: { color: '#000' },
     scroll: { paddingHorizontal: 20, paddingBottom: 20 },
-    groupLabel: { fontFamily: Fonts.lexend.bold, fontSize: 10, color: colors.text3, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 16, marginBottom: 8 },
+    groupLabel: { fontFamily: Fonts.lexend.bold, fontSize: 12, color: colors.text3, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 16, marginBottom: 8 },
     txList: { gap: 10 },
     txItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, borderRadius: 20 },
     txIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
     txInfo: { flex: 1 },
-    txName: { fontFamily: Fonts.lexend.bold, fontSize: 12.5 },
-    txDate: { fontFamily: Fonts.lexend.regular, fontSize: 10.5, marginTop: 2 },
+    txName: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
+    txDate: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 2 },
     txAmount: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
     emptyState: { alignItems: 'center', paddingTop: 60, gap: 10 },
     emptyTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, letterSpacing: -0.3, marginTop: 8 },

@@ -360,7 +360,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   scroll: { paddingHorizontal: 20, paddingBottom: 48 },
   infoBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 13, borderWidth: 1, marginBottom: 22 },
   infoText: { fontFamily: Fonts.lexend.regular, fontSize: 12, color: Colors.gold, flex: 1, lineHeight: 18 },
-  label: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 7 },
+  label: { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2, marginBottom: 7 },
   selector: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 15 },
   selectorText: { fontFamily: Fonts.lexend.regular, fontSize: 14, flex: 1 },
   input: { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14 },

@@ -80,6 +80,37 @@ function ServiceCard({ svc, delay, onPress }: {
   );
 }
 
+// ─── Sun Autowash banner — full-width, gold, sits above the grid ─────────────
+function AutowashBanner({ delay, onPress }: { delay: number; onPress: () => void }) {
+  const { scale, onPressIn, onPressOut } = usePressScale(0.97);
+  const { style: entranceStyle } = useEntrance({ delay, fromY: 20, fromScale: 0.97 });
+
+  return (
+    <Animated.View style={entranceStyle}>
+      <Animated.View style={{ transform: [{ scale }] }}>
+        <TouchableOpacity
+          style={s.autowashCard}
+          onPress={onPress}
+          onPressIn={onPressIn}
+          onPressOut={onPressOut}
+          activeOpacity={1}
+        >
+          <View style={s.autowashIconWrap}>
+            <Icon name="car" size={24} color="#000" />
+          </View>
+          <View style={s.autowashMid}>
+            <Text style={s.autowashName}>Sun Autowash</Text>
+            <Text style={s.autowashSub}>Clean your car. Pay with SunPay.</Text>
+          </View>
+          <View style={s.autowashArrow}>
+            <Icon name="chevron-right" size={14} color="#000" strokeWidth={2.5} />
+          </View>
+        </TouchableOpacity>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 // ─── Main screen ─────────────────────────────────────────────────────────────
 export default function ServicesHub() {
   const { colors }  = useTheme();
@@ -144,13 +175,18 @@ export default function ServicesHub() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={s.scroll}
       >
+        {/* ── Sun Autowash — full-width, stands apart from the grid below ── */}
+        <View style={{ marginBottom: 14 }}>
+          <AutowashBanner delay={0} onPress={() => router.push('/autowash')} />
+        </View>
+
         {/* ── Service launcher grid ── */}
         <View style={s.grid}>
           {SERVICES.map((svc, i) => (
             <ServiceCard
               key={svc.key}
               svc={svc}
-              delay={i * 55}
+              delay={(i + 1) * 55}
               onPress={() => navigate(svc)}
             />
           ))}
@@ -217,16 +253,36 @@ const s = StyleSheet.create({
   },
   title:       { fontFamily: Fonts.lexend.extraBold, fontSize: 24, letterSpacing: -0.5 },
   balPill:     { borderRadius: 20, paddingHorizontal: 12, paddingVertical: 6 },
-  balPillText: { fontFamily: Fonts.lexend.bold, fontSize: 11 },
+  balPillText: { fontFamily: Fonts.lexend.bold, fontSize: 12 },
 
   scroll: { paddingHorizontal: 20, paddingBottom: 52 },
+
+  // Sun Autowash banner
+  autowashCard: {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+    borderRadius: 22, padding: 18,
+    backgroundColor: Colors.gold, ...Shadow.gold,
+  },
+  autowashIconWrap: {
+    width: 46, height: 46, borderRadius: 14,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.14)',
+  },
+  autowashMid:  { flex: 1 },
+  autowashName: { fontFamily: Fonts.lexend.extraBold, fontSize: 15, color: '#000', marginBottom: 2 },
+  autowashSub:  { fontFamily: Fonts.lexend.regular, fontSize: 12, color: 'rgba(0,0,0,0.65)' },
+  autowashArrow: {
+    width: 26, height: 26, borderRadius: 9,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.14)',
+  },
 
   // Service cards
   grid:         { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 32 },
   serviceCard:  { borderRadius: 22, padding: 18, position: 'relative', overflow: 'hidden' },
   serviceIconWrap: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   serviceName:  { fontFamily: Fonts.lexend.extraBold, fontSize: 14, marginBottom: 3 },
-  serviceSub:   { fontFamily: Fonts.lexend.regular, fontSize: 10.5 },
+  serviceSub:   { fontFamily: Fonts.lexend.regular, fontSize: 12 },
   serviceArrow: {
     position: 'absolute', top: 14, right: 14,
     width: 24, height: 24, borderRadius: 8,
@@ -240,7 +296,7 @@ const s = StyleSheet.create({
   txIconWrap:{ width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   txMid:     { flex: 1, gap: 3 },
   txDesc:    { fontFamily: Fonts.lexend.semiBold, fontSize: 13 },
-  txDate:    { fontFamily: Fonts.lexend.regular, fontSize: 11 },
+  txDate:    { fontFamily: Fonts.lexend.regular, fontSize: 12 },
   txAmt:     { fontFamily: Fonts.lexend.bold, fontSize: 13 },
 
   emptyBox:  { borderRadius: Radius.lg, padding: 28, alignItems: 'center', gap: 10 },

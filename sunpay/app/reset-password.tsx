@@ -112,7 +112,7 @@ export default function ResetPasswordScreen() {
     return (
       <Animated.View style={[s.root, s.centered, { opacity: fadeAnim, padding: 32 }]}>
         <View style={[s.iconWrap, { backgroundColor: Colors.red + '18' }]}>
-          <Icon name="alert-circle" size={36} color={Colors.red} strokeWidth={1.5} />
+          <Icon name="alert" size={36} color={Colors.red} strokeWidth={1.5} />
         </View>
         <Text style={[s.title, { color: colors.text }]}>Link expired</Text>
         <Text style={[s.subtitle, { color: colors.text2, textAlign: 'center' }]}>
@@ -141,7 +141,7 @@ export default function ResetPasswordScreen() {
     return (
       <Animated.View style={[s.root, s.centered, { opacity: fadeAnim, padding: 32 }]}>
         <View style={[s.iconWrap, { backgroundColor: Colors.gold + '18' }]}>
-          <Icon name="check-circle" size={36} color={Colors.gold} strokeWidth={1.5} />
+          <Icon name="check" size={36} color={Colors.gold} strokeWidth={1.5} />
         </View>
         <Text style={[s.title, { color: colors.text }]}>Password updated</Text>
         <Text style={[s.subtitle, { color: colors.text2, textAlign: 'center' }]}>
@@ -260,7 +260,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   titleAccent:  { color: Colors.gold },
   subtitle:     { fontFamily: Fonts.lexend.regular, fontSize: 13, lineHeight: 20, textAlign: 'center' },
   fieldWrap:    { gap: 7 },
-  label:        { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2 },
+  label:        { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2 },
   inputRow:     { flexDirection: 'row', alignItems: 'center' },
   input:        { borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14 },
   inputFlex:    { flex: 1 },

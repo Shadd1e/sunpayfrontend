@@ -9,7 +9,7 @@ type NotifItem = { icon: IconName; title: string; desc: string; key: string };
 
 const NOTIFS: NotifItem[] = [
   { icon: 'nfc',          title: 'Card Tap Alerts',     desc: 'Get notified every time your card is tapped',         key: 'tap'      },
-  { icon: 'arrow-down',   title: 'Top Up Success',      desc: 'Confirm when SunCoins are added to your account',     key: 'topup'    },
+  { icon: 'arrow-down',   title: 'Top Up Success',      desc: 'Confirm when SunCredits are added to your account',     key: 'topup'    },
   { icon: 'zap',          title: 'Bill Payments',       desc: 'Receive receipts for all bill transactions',          key: 'bills'    },
   { icon: 'bell',         title: 'Promotional Offers',  desc: 'Get updates on discounts at Sun Jade locations',      key: 'promo'    },
   { icon: 'alert',        title: 'Security Alerts',     desc: 'Important alerts about your account security',        key: 'security' },
@@ -29,7 +29,7 @@ export default function NotificationsScreen() {
         <TouchableOpacity style={s.backBtn} onPress={() => router.canGoBack() ? router.back() : router.replace("/(auth)")} activeOpacity={0.7}>
           <Icon name="chevron-left" size={20} color={colors.text} strokeWidth={2} />
         </TouchableOpacity>
-        <Text style={s.title}>Notifications</Text>
+        <Text style={s.title}>Notification Settings</Text>
         <View style={{ width: 36 }} />
       </View>
 
@@ -66,5 +66,5 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   iconWrap: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   rowText: { flex: 1 },
   rowTitle: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
-  rowDesc: { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 2, lineHeight: 16 },
+  rowDesc: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 2, lineHeight: 16 },
 });

@@ -142,8 +142,7 @@ export default function LoginScreen() {
           const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
           const pendingReferral = await AsyncStorage.getItem('sunpay_pending_referral');
           if (pendingReferral && data.session?.access_token) {
-            const SUPABASE_URL  = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-            const SUPABASE_ANON = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+            const SUPABASE_URL = 'https://ndvwrdunisfhvospvufo.supabase.co'; const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5kdndyZHVuaXNmaHZvc3B2dWZvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYzNjQyNzksImV4cCI6MjA5MTk0MDI3OX0.dzcPcNcbEgeo0zcq3zxghiWY3DcvIZSzr-SECmEcdmQ';
             fetch(`${SUPABASE_URL}/functions/v1/process-referral`, {
               method: 'POST',
               headers: {
@@ -303,7 +302,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   subtitle: { fontFamily: Fonts.lexend.regular, fontSize: 13, marginTop: 8 },
   form: { gap: 16, marginBottom: 8 },
   fieldWrap: { gap: 7 },
-  label: { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2 },
+  label: { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.2 },
   input: { paddingHorizontal: 16, paddingVertical: 15, fontFamily: Fonts.lexend.regular, fontSize: 14, color: colors.text, borderWidth: 1, borderRadius: Radius.md, borderColor: colors.border },
   inputRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: Radius.md, paddingRight: 12 },
   eyeBtn: { padding: 4 },

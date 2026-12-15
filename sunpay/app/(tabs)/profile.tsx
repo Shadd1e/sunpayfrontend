@@ -27,12 +27,13 @@ export default function ProfileScreen() {
   const { colors } = useTheme();
 
   const [profileData, setProfileData]   = useState<any>(null);
-  const [sunCoins, setSunCoins]         = useState<number | null>(null);
+  const [sunCredits, setSunCredits]     = useState<number | null>(null);
   const [tapCount, setTapCount]         = useState<number>(0);
   const [billCount, setBillCount]       = useState<number>(0);
   const [loading, setLoading]           = useState(true);
   const [referralCode, setReferralCode] = useState<string | null>(null);
   const [codeCopied, setCodeCopied]     = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
 
   const [avatarColor, setAvatarColor]   = useState('#F5A623');
   const [avatarModal, setAvatarModal]   = useState(false);
@@ -57,11 +58,12 @@ export default function ProfileScreen() {
           supabase.auth.getUser(),
           wallet.get(),
         ]);
+        setEmailVerified(!!userRes.data.user?.email_confirmed_at);
         setProfileData({
           ...profileRes.data,
           email: profileRes.data?.email || userRes.data.user?.email || '',
         });
-        setSunCoins(walletRes.data?.balance ?? 0);
+        setSunCredits(walletRes.data?.balance ?? 0);
 
         const uid = userRes.data.user?.id;
         if (uid) {
@@ -98,7 +100,7 @@ export default function ProfileScreen() {
     if (!referralCode) return;
     try {
       await Share.share({
-        message: `Join SunPay and we both get 100 SunCoins! Use my referral code: ${referralCode}\nDownload: https://sunpaynigeria.online`,
+        message: `Join SunPay and we both get 100 SunCredits! Use my referral code: ${referralCode}\nDownload: https://sunpaynigeria.online`,
       });
     } catch (_) {}
   }
@@ -114,7 +116,13 @@ export default function ProfileScreen() {
 
   const fullName = profileData?.full_name ?? '';
   const email    = profileData?.email     ?? '';
+  const phone    = profileData?.phone      ?? '';
   const sunpayId = profileData?.sunpay_id ?? '';
+  const bvnVerified = !!profileData?.bvn_verified;
+  const ninVerified = !!profileData?.nin_verified;
+  // Facial verification is suspended for now — Tier 2 is NIN/BVN only.
+  const tier2 = bvnVerified || ninVerified;
+  const trustLabel = tier2 ? 'Tier 2 · Identity verified' : emailVerified ? 'Tier 1 · Email verified' : 'Account created';
 
   const s = styles(colors);
 
@@ -160,7 +168,12 @@ export default function ProfileScreen() {
                 </View>
               </TouchableOpacity>
               <Text style={[s.profileName, { color: colors.text }]}>{fullName}</Text>
-              <Text style={[s.profileEmail, { color: colors.text2 }]}>{email}</Text>
+              <Text style={[s.profileEmail, { color: colors.text2 }]}>{phone || 'Phone not added'}</Text>
+              {email ? <Text style={[s.profileEmail, { color: colors.text3, marginTop: 2 }]}>{email}</Text> : null}
+              <View style={[s.trustBadge, { backgroundColor: tier2 ? Colors.green + '15' : '#4A90E215', borderColor: tier2 ? Colors.green + '35' : '#4A90E235' }]}>
+                <View style={[s.trustDot, { backgroundColor: tier2 ? Colors.green : '#4A90E2' }]} />
+                <Text style={[s.trustBadgeText, { color: tier2 ? Colors.green : '#4A90E2' }]}>{trustLabel}</Text>
+              </View>
               {sunpayId ? (
                 <Text style={[s.profileId, { color: colors.text3 }]}>{sunpayId}</Text>
               ) : null}
@@ -177,9 +190,9 @@ export default function ProfileScreen() {
           <View style={[s.statDivider, { backgroundColor: colors.border }]} />
           <View style={s.statItem}>
             <Text style={[s.statValue, { color: colors.text }]}>
-              {sunCoins !== null ? sunCoins.toLocaleString() : '—'}
+              {sunCredits !== null ? sunCredits.toLocaleString() : '—'}
             </Text>
-            <Text style={[s.statLabel, { color: colors.text3 }]}>SunCoins</Text>
+            <Text style={[s.statLabel, { color: colors.text3 }]}>SunCredits</Text>
           </View>
           <View style={[s.statDivider, { backgroundColor: colors.border }]} />
           <View style={s.statItem}>
@@ -188,56 +201,23 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* Refer & Earn */}
-        {referralCode ? (
-          <View style={[s.referCard, { backgroundColor: colors.card, borderColor: Colors.gold + '40' }]}>
-            <View style={s.referTop}>
-              <View style={[s.referIconWrap, { backgroundColor: Colors.goldDim }]}>
-                <Icon name="star" size={18} color={Colors.gold} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[s.referTitle, { color: colors.text }]}>Refer & Earn</Text>
-                <Text style={[s.referSub, { color: colors.text3 }]}>
-                  You and your friend each get 100 SunCoins
-                </Text>
-              </View>
-            </View>
-
-            <View style={[s.codeBox, { backgroundColor: colors.bg3 }]}>
-              <Text style={s.codeText}>{referralCode}</Text>
-            </View>
-
-            <View style={s.referBtns}>
-              <TouchableOpacity
-                style={[s.referBtn, { backgroundColor: Colors.gold }]}
-                onPress={handleShareReferral}
-                activeOpacity={0.85}
-              >
-                <Icon name="share" size={15} color="#000" />
-                <Text style={s.referBtnPrimaryText}>Share</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.referBtn, { backgroundColor: colors.bg3 }]}
-                onPress={handleCopyReferral}
-                activeOpacity={0.85}
-              >
-                <Icon name="copy" size={15} color={codeCopied ? Colors.green : colors.text} />
-                <Text style={[s.referBtnSecondaryText, { color: codeCopied ? Colors.green : colors.text }]}>
-                  {codeCopied ? 'Copied!' : 'Copy'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
-
         {/* Menu */}
         <View style={s.menuList}>
           {[
-            { label: 'Edit Profile',    icon: 'edit',         route: '/profile/edit'          },
-            { label: 'Change Password', icon: 'lock',         route: '/profile/password'       },
-            { label: 'Notifications',   icon: 'bell',         route: '/profile/notifications'  },
-            { label: 'Support',         icon: 'help-circle',  route: '/profile/support'        },
-          ].map(item => (
+            { section: 'Account' },
+            { label: 'Personal Information', icon: 'user', route: '/profile/edit' },
+            { label: 'Trust & Verification', icon: 'shield', route: '/profile/verification' },
+            { label: 'Security', icon: 'lock', route: '/settings' },
+            { section: 'SunPay' },
+            { label: 'My Card', icon: 'card', route: '/(tabs)/card' },
+            { label: 'SunPay Outlets', icon: 'map', route: '/card/get-card' },
+            { label: 'Refer & Earn', icon: 'gift', route: '/profile/referral' },
+            { section: 'Help' },
+            { label: 'Support & Help', icon: 'help-circle', route: '/profile/support' },
+            { label: 'Notifications', icon: 'bell', route: '/profile/notifications' },
+          ].map((item: any) => item.section ? (
+            <Text key={item.section} style={[s.menuSection, { color: colors.text3 }]}>{item.section}</Text>
+          ) : (
             <TouchableOpacity
               key={item.route}
               style={[s.menuItem, { backgroundColor: colors.card }]}
@@ -335,28 +315,32 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   },
   profileName: { fontFamily: Fonts.lexend.extraBold, fontSize: 18, letterSpacing: -0.3 },
   profileEmail: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 4 },
-  profileId: { fontFamily: Fonts.lexend.bold, fontSize: 11, marginTop: 4, letterSpacing: 0.5 },
+  trustBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, marginTop: 8 },
+  trustDot: { width: 6, height: 6, borderRadius: 3 },
+  trustBadgeText: { fontFamily: Fonts.lexend.bold, fontSize: 11 },
+  profileId: { fontFamily: Fonts.lexend.bold, fontSize: 12, marginTop: 4, letterSpacing: 0.5 },
   statsRow: { flexDirection: 'row', alignItems: 'center', borderRadius: Radius.lg, marginBottom: 12, paddingVertical: 16 },
   statItem: { flex: 1, alignItems: 'center' },
   statValue: { fontFamily: Fonts.lexend.extraBold, fontSize: 18, letterSpacing: -0.5 },
-  statLabel: { fontFamily: Fonts.lexend.regular, fontSize: 10, marginTop: 3, letterSpacing: 0.3 },
+  statLabel: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 3, letterSpacing: 0.3 },
   statDivider: { width: 1, height: 32 },
   referCard: { borderRadius: Radius.xl, borderWidth: 1, padding: 18, marginBottom: 12 },
   referTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 16 },
   referIconWrap: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   referTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 14, letterSpacing: -0.2 },
-  referSub: { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 3, lineHeight: 16 },
+  referSub: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 3, lineHeight: 16 },
   codeBox: { borderRadius: Radius.md, paddingVertical: 12, alignItems: 'center', marginBottom: 14 },
   codeText: { fontFamily: Fonts.lexend.extraBold, fontSize: 22, color: Colors.gold, letterSpacing: 4 },
   referBtns: { flexDirection: 'row', gap: 10 },
   referBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 12, borderRadius: Radius.full },
   referBtnPrimaryText: { fontFamily: Fonts.lexend.extraBold, fontSize: 13, color: '#000' },
   referBtnSecondaryText: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
+  menuSection: { fontFamily: Fonts.lexend.bold, fontSize: 12, letterSpacing: 1.1, textTransform: 'uppercase', marginTop: 14, marginBottom: 2, paddingHorizontal: 4 },
   menuList: { gap: 7, marginBottom: 24 },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 15, borderRadius: Radius.lg },
   menuIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  menuLabel: { fontFamily: Fonts.lexend.bold, fontSize: 12.5, flex: 1 },
-  brand: { fontFamily: Fonts.lexend.regular, fontSize: 10, textAlign: 'center', letterSpacing: 0.5 },
+  menuLabel: { fontFamily: Fonts.lexend.bold, fontSize: 13, flex: 1 },
+  brand: { fontFamily: Fonts.lexend.regular, fontSize: 12, textAlign: 'center', letterSpacing: 0.5 },
   // Avatar modal
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   colorSheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 44 },

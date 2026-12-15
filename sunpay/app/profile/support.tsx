@@ -27,8 +27,8 @@ export default function SupportScreen() {
   ];
 
   const FAQS = [
-    { q: 'How do I fund my SunCoins wallet?', a: 'Tap "Top Up" on the dashboard and choose a payment method — debit card, bank transfer, or crypto.' },
-    { q: 'What happens when my card is tapped?', a: 'SunCoins are instantly deducted from your balance and a notification is sent to your device.' },
+    { q: 'How do I fund my SunCredits wallet?', a: 'Tap "Top Up" on the dashboard and choose a payment method — debit card, bank transfer, or crypto.' },
+    { q: 'What happens when my card is tapped?', a: 'SunCredits are instantly deducted from your balance and a notification is sent to your device.' },
     { q: 'Can I use SunPay anywhere?', a: 'SunPay is currently only valid at Sun Jade Nigeria Limited locations with NFC-enabled terminals.' },
     { q: 'How do I freeze my card?', a: 'Go to My Card → Freeze Card. You can unfreeze it at any time from the same screen.' },
   ];
@@ -86,7 +86,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   iconWrap: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1 },
   rowTitle: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
-  rowDesc: { fontFamily: Fonts.lexend.regular, fontSize: 11, marginTop: 2 },
+  rowDesc: { fontFamily: Fonts.lexend.regular, fontSize: 12, marginTop: 2 },
   faqItem: { padding: 16, borderRadius: Radius.lg, marginBottom: 8 },
   faqQ: { fontFamily: Fonts.lexend.bold, fontSize: 13, marginBottom: 8 },
   faqA: { fontFamily: Fonts.lexend.regular, fontSize: 12, lineHeight: 18 },

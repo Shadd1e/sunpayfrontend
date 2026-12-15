@@ -234,7 +234,7 @@ const styles = (colors: typeof Colors.light) => StyleSheet.create({
   noPinWrap: { width: '100%', alignItems: 'center', paddingVertical: 16 },
   noPinIcon: { width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
   noPinTitle: { fontFamily: Fonts.lexend.extraBold, fontSize: 16, textAlign: 'center', marginBottom: 10, letterSpacing: -0.2 },
-  noPinSub: { fontFamily: Fonts.lexend.regular, fontSize: 12.5, textAlign: 'center', lineHeight: 19, marginBottom: 24, paddingHorizontal: 8 },
+  noPinSub: { fontFamily: Fonts.lexend.regular, fontSize: 13, textAlign: 'center', lineHeight: 19, marginBottom: 24, paddingHorizontal: 8 },
   goSettingsBtn: { backgroundColor: Colors.gold, borderRadius: Radius.full, paddingVertical: 14, paddingHorizontal: 40, alignItems: 'center' },
   goSettingsBtnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 14, color: '#000' },
 });

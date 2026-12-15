@@ -1,296 +1,193 @@
 /**
  * app/services/electricity.tsx
- * Dedicated electricity bill payment screen.
- * — DISCO selection as compact 2-col cards (not a dropdown)
- * — Prepaid / Postpaid toggle
- * — Meter number, amount, token delivery phone
- * — Quick amount presets: ₦1k ₦2k ₦5k ₦10k ₦20k
- * — Spring screen entry
+ * Provider → meter type → meter number → amount → token phone → pay with → review → pay.
  */
-import { useEffect, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, Animated, TouchableOpacity, ScrollView,
-  TextInput, ActivityIndicator, KeyboardAvoidingView, Platform,
-} from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { View, Text } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Colors, Fonts, Radius, Shadow } from '../../constants/theme';
+import { Colors, Fonts, Type, Space, formatNaira } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon from '../../components/Icon';
 import { wallet } from '../../lib/api';
 import { logger } from '../../lib/logger';
-import { callVtpass, DISCOS, Feedback } from './_shared';
+import {
+  BillScreen, Section, Field, Chips, Segmented, BalanceLine, PrimaryButton, OptionTile,
+  useCheckout, Checkout, vtpassResult, phoneError,
+} from '../../components/BillKit';
+import { callVtpass, DISCOS, BillPaymentPicker, billMethodLabel, type BillPayMethod } from './_shared';
 
 const PRESETS = [1000, 2000, 5000, 10000, 20000];
+const MIN_AMOUNT = 1000;
 
 export default function ElectricityScreen() {
   const router = useRouter();
   const { colors } = useTheme();
+  const checkout = useCheckout();
 
-  const [disco, setDisco]       = useState(DISCOS[0]);
-  const [type, setType]         = useState<'prepaid' | 'postpaid'>('prepaid');
-  const [meter, setMeter]       = useState('');
-  const [amount, setAmount]     = useState('');
-  const [phone, setPhone]       = useState('');
-  const [balance, setBalance]   = useState<number | null>(null);
-  const [loading, setLoading]   = useState(false);
-  const [error, setError]       = useState('');
-  const [success, setSuccess]   = useState('');
+  const [disco, setDisco]         = useState(DISCOS[0]);
+  const [meterType, setMeterType] = useState<'prepaid' | 'postpaid'>('prepaid');
+  const [meter, setMeter]         = useState('');
+  const [amountText, setAmountText] = useState('');
+  const [phone, setPhone]         = useState('');
+  const [payMethod, setPayMethod] = useState<BillPayMethod>('suncredits');
+  const [balance, setBalance]     = useState<number | null>(null);
+  const [attempted, setAttempted] = useState(false);
 
-  // ── Animations ──────────────────────────────────────────────────────────────
-  const screenSlide   = useRef(new Animated.Value(32)).current;
-  const screenOpacity = useRef(new Animated.Value(0)).current;
-  const presetAnims   = useRef(PRESETS.map(() => new Animated.Value(0))).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.spring(screenSlide,   { toValue: 0, tension: 50, friction: 9, useNativeDriver: true }),
-      Animated.timing(screenOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
-    ]).start();
-    Animated.stagger(40, presetAnims.map(a =>
-      Animated.spring(a, { toValue: 1, tension: 60, friction: 8, useNativeDriver: true })
-    )).start();
+  useEffect(() => { refreshBalance(); }, []);
+  function refreshBalance() {
     wallet.get().then(({ data }) => { if (data) setBalance(data.balance); }).catch(() => {});
-  }, []);
-
-  // ── Submit ───────────────────────────────────────────────────────────────────
-  async function handlePay() {
-    setError(''); setSuccess('');
-    const m   = meter.trim();
-    const ph  = phone.trim().replace(/\s/g, '');
-    const amt = parseInt(amount.replace(/[^0-9]/g, ''), 10);
-
-    if (m.length < 10)  { setError('Enter a valid meter number (minimum 10 digits).'); return; }
-    if (!amt || amt < 1000) { setError('Minimum electricity purchase is ₦1,000.'); return; }
-    if (ph.length !== 11)  { setError('Enter a valid 11-digit phone for token delivery.'); return; }
-    if (balance !== null && balance < amt) {
-      setError(`Insufficient balance. You have ${balance.toLocaleString('en-NG')} SC.`); return;
-    }
-
-    setLoading(true);
-    logger.transaction('Electricity purchase initiated', { disco: disco.id, meter: m, amount: amt, type });
-    try {
-      const result = await callVtpass({
-        service_id: disco.id, phone: ph, amount: amt,
-        billersCode: m, variation_code: type,
-      });
-      if (result?.error) {
-        const msg = String(result.error);
-        setError(msg || 'Purchase failed. Please try again.');
-        logger.error('Electricity purchase failed', msg);
-      } else {
-        const ref = String(result?.reference ?? '');
-        setSuccess(`Token sent to ${ph}!${ref ? ` Ref: ${ref}` : ''}`);
-        logger.transaction('Electricity purchase successful', { ref });
-        setMeter(''); setAmount(''); setPhone('');
-        const { data } = await wallet.get();
-        if (data) setBalance(data.balance);
-      }
-    } catch {
-      setError('Something went wrong. Please try again.');
-    }
-    setLoading(false);
   }
 
-  const s = styles(colors);
-  const balDisplay = balance !== null ? balance.toLocaleString('en-NG') : '—';
+  const meterDigits = meter.replace(/\D/g, '');
+  const phoneDigits = phone.replace(/\D/g, '');
+  const amount = parseInt(amountText, 10) || null;
+  const fromWallet = payMethod === 'suncredits';
+
+  const errors = {
+    meter:  meterDigits.length < 10 ? 'Meter numbers are at least 10 digits.' : undefined,
+    amount: !amount ? 'Enter an amount.' : amount < MIN_AMOUNT ? `Minimum is ₦${MIN_AMOUNT.toLocaleString('en-NG')}.` : undefined,
+    phone:  phoneError(phone),
+  };
+  const valid = !errors.meter && !errors.amount && !errors.phone;
+  const short = fromWallet && balance !== null && amount !== null && amount > balance;
+
+  function onContinue() {
+    setAttempted(true);
+    if (!valid || short) return;
+    checkout.open();
+  }
+
+  const summary = useMemo(() => (valid && amount ? {
+    title: `${disco.sub} Electricity (${disco.label})`,
+    amount,
+    media: (
+      <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: Colors.goldDim, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="bulb" size={26} color={Colors.gold} />
+      </View>
+    ),
+    rows: [
+      { label: 'Meter number', value: meterDigits },
+      { label: 'Meter type', value: meterType === 'prepaid' ? 'Prepaid' : 'Postpaid' },
+      { label: meterType === 'prepaid' ? 'Token sent to' : 'Receipt sent to', value: phoneDigits },
+    ],
+    payWith: billMethodLabel(payMethod),
+    fromWallet,
+    confirmLabel: fromWallet ? undefined : `Continue to ${billMethodLabel(payMethod).toLowerCase()}`,
+  } : null), [valid, amount, disco, meterDigits, meterType, phoneDigits, payMethod]);
+
+  async function execute() {
+    if (!fromWallet) {
+      router.push({
+        pathname: payMethod === 'paystack' ? '/bill-pay/flutterwave' : '/bill-pay/crypto',
+        params: {
+          billType: 'electricity', service_id: disco.id, amount: String(amount),
+          billersCode: meterDigits, variation_code: meterType, phone: phoneDigits,
+        },
+      });
+      return null;
+    }
+    logger.transaction('Electricity initiated', { disco: disco.id, meter: meterDigits, amount, type: meterType });
+    const raw = await callVtpass({
+      service_id: disco.id, phone: phoneDigits, amount, billersCode: meterDigits, variation_code: meterType,
+    });
+    const r = vtpassResult(raw, 'Electricity purchase failed. Please try again.');
+    r.ok ? logger.transaction('Electricity success', { ref: r.reference }) : logger.error('Electricity failed', r.message);
+    refreshBalance();
+    return r;
+  }
 
   return (
-    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Animated.View style={[{ flex: 1 }, { opacity: screenOpacity, transform: [{ translateY: screenSlide }] }]}>
-
-        {/* ── Header ── */}
-        <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => router.back()} activeOpacity={0.7}>
-            <Icon name="chevron-left" size={20} color={colors.text} strokeWidth={2.5} />
-          </TouchableOpacity>
-          <Text style={[s.title, { color: colors.text }]}>Electricity</Text>
-          <View style={s.balPill}>
-            <Text style={s.balPillText}>{balDisplay} SC</Text>
-          </View>
+    <BillScreen
+      title="Electricity"
+      balance={balance}
+      footer={
+        <>
+          <BalanceLine balance={balance} amount={amount} show={fromWallet} />
+          <PrimaryButton label={amount ? `Continue · ₦${formatNaira(amount, { kobo: false })}` : 'Continue'} onPress={onContinue} />
+        </>
+      }
+    >
+      <Section label="Provider">
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm }}>
+          {DISCOS.map(d => (
+            <OptionTile
+              key={d.id}
+              selected={disco.id === d.id}
+              onPress={() => setDisco(d)}
+              title={d.sub}
+              subtitle={d.label}
+              a11yLabel={`${d.sub} Electricity, ${d.label}`}
+              style={{ width: '48.5%' }}
+            />
+          ))}
         </View>
+      </Section>
 
-        <ScrollView
-          contentContainerStyle={s.scroll}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-        >
+      <Section label="Meter type">
+        <Segmented
+          value={meterType}
+          onChange={setMeterType}
+          options={[{ value: 'prepaid', label: 'Prepaid' }, { value: 'postpaid', label: 'Postpaid' }]}
+        />
+      </Section>
 
-          {/* ── Prepaid / Postpaid toggle ── */}
-          <View style={[s.toggle, { backgroundColor: colors.bg3 }]}>
-            {(['prepaid', 'postpaid'] as const).map(t => (
-              <TouchableOpacity
-                key={t}
-                style={[s.toggleBtn, type === t && s.toggleBtnActive]}
-                onPress={() => setType(t)}
-                activeOpacity={0.8}
-              >
-                <Text style={[s.toggleBtnText, { color: type === t ? '#000' : colors.text2 }]}>
-                  {t.charAt(0).toUpperCase() + t.slice(1)}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+      <Section label="Meter number">
+        <Field
+          value={meter}
+          onChangeText={t => setMeter(t.replace(/\D/g, ''))}
+          placeholder="e.g. 45012345678"
+          keyboardType="number-pad"
+          maxLength={13}
+          accessibilityLabel="Meter number"
+          error={attempted ? errors.meter : undefined}
+        />
+      </Section>
 
-          {/* ── DISCO cards ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>SELECT DISCO</Text>
-            <View style={s.discoGrid}>
-              {DISCOS.map(d => {
-                const active = disco.id === d.id;
-                return (
-                  <TouchableOpacity
-                    key={d.id}
-                    style={[
-                      s.discoCard,
-                      { backgroundColor: active ? Colors.goldDim : colors.card },
-                      active && { borderColor: Colors.gold, borderWidth: 1.5 },
-                    ]}
-                    onPress={() => setDisco(d)}
-                    activeOpacity={0.75}
-                  >
-                    <Text style={[s.discoLabel, { color: active ? Colors.gold : colors.text }]}>{d.label}</Text>
-                    <Text style={[s.discoSub, { color: active ? Colors.gold + 'AA' : colors.text3 }]}>{d.sub}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
+      <Section label="Amount">
+        <Field
+          value={amountText ? Number(amountText).toLocaleString('en-NG') : ''}
+          onChangeText={t => setAmountText(t.replace(/\D/g, ''))}
+          placeholder="0"
+          keyboardType="number-pad"
+          accessibilityLabel="Amount in naira"
+          error={attempted ? errors.amount : undefined}
+          left={<Text style={{ fontFamily: Fonts.lexend.bold, fontSize: 20, color: Colors.gold, marginRight: 6 }}>₦</Text>}
+          style={{ fontSize: 22, fontFamily: Fonts.lexend.extraBold }}
+        />
+        <View style={{ marginTop: Space.md }}>
+          <Chips
+            options={PRESETS}
+            value={amount && PRESETS.includes(amount) ? amount : null}
+            onChange={v => setAmountText(String(v))}
+            format={v => `₦${v.toLocaleString('en-NG')}`}
+          />
+        </View>
+      </Section>
 
-          {/* ── Meter number ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>METER NUMBER</Text>
-            <TextInput
-              style={[s.input, { backgroundColor: colors.bg3, color: colors.text }]}
-              value={meter}
-              onChangeText={setMeter}
-              placeholder="01234567890"
-              placeholderTextColor={colors.text3}
-              keyboardType="numeric"
-            />
-          </View>
+      <Section
+        label={meterType === 'prepaid' ? 'Phone number for your token' : 'Phone number for your receipt'}
+        hint={meterType === 'prepaid' ? 'We’ll also show the token on screen after payment.' : undefined}
+      >
+        <Field
+          value={phone}
+          onChangeText={t => setPhone(t.replace(/[^\d+]/g, ''))}
+          placeholder="0801 234 5678"
+          keyboardType="phone-pad"
+          maxLength={11}
+          accessibilityLabel="Phone number"
+          error={attempted ? errors.phone : undefined}
+        />
+      </Section>
 
-          {/* ── Amount presets ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>AMOUNT</Text>
-            <View style={s.presetGrid}>
-              {PRESETS.map((preset, i) => {
-                const selected = amount === String(preset);
-                return (
-                  <Animated.View
-                    key={preset}
-                    style={{ opacity: presetAnims[i], transform: [{ scale: presetAnims[i] }] }}
-                  >
-                    <TouchableOpacity
-                      style={[
-                        s.presetCard,
-                        { backgroundColor: selected ? Colors.goldDim : colors.card },
-                        selected && { borderColor: Colors.gold, borderWidth: 1 },
-                      ]}
-                      onPress={() => setAmount(String(preset))}
-                      activeOpacity={0.75}
-                    >
-                      <Text style={[s.presetText, { color: selected ? Colors.gold : colors.text }]}>
-                        ₦{preset >= 1000 ? `${preset / 1000}k` : preset}
-                      </Text>
-                    </TouchableOpacity>
-                  </Animated.View>
-                );
-              })}
-            </View>
-            <TextInput
-              style={[s.input, s.customInput, { backgroundColor: colors.bg3, color: colors.text }]}
-              value={amount}
-              onChangeText={setAmount}
-              placeholder="Or type a custom amount"
-              placeholderTextColor={colors.text3}
-              keyboardType="numeric"
-            />
-          </View>
+      <BillPaymentPicker value={payMethod} onChange={setPayMethod} />
 
-          {/* ── Phone for token delivery ── */}
-          <View style={s.fieldWrap}>
-            <Text style={[s.label, { color: colors.text3 }]}>PHONE (TOKEN DELIVERY)</Text>
-            <TextInput
-              style={[s.input, { backgroundColor: colors.bg3, color: colors.text }]}
-              value={phone}
-              onChangeText={setPhone}
-              placeholder="08012345678"
-              placeholderTextColor={colors.text3}
-              keyboardType="phone-pad"
-              maxLength={11}
-            />
-          </View>
-
-          <Text style={[s.balNote, { color: colors.text3 }]}>
-            Balance: <Text style={{ color: Colors.gold, fontFamily: Fonts.lexend.bold }}>{balDisplay} SC</Text>
-          </Text>
-
-          <Feedback error={error} success={success} />
-
-          <TouchableOpacity
-            style={[s.btn, loading && { opacity: 0.7 }]}
-            onPress={handlePay}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
-            {loading
-              ? <ActivityIndicator color="#000" />
-              : <Text style={s.btnText}>Pay {disco.label}</Text>
-            }
-          </TouchableOpacity>
-
-        </ScrollView>
-      </Animated.View>
-    </KeyboardAvoidingView>
+      <Checkout
+        checkout={checkout}
+        summary={summary}
+        balance={balance}
+        execute={execute}
+        onDone={() => { setMeter(''); setAmountText(''); setAttempted(false); }}
+      />
+    </BillScreen>
   );
 }
-
-const styles = (colors: typeof Colors.light) => StyleSheet.create({
-  root:   { flex: 1, backgroundColor: colors.bg },
-  header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 20, paddingTop: 56, paddingBottom: 18, gap: 12,
-  },
-  backBtn: {
-    width: 38, height: 38, borderRadius: 12,
-    backgroundColor: colors.bg3, alignItems: 'center', justifyContent: 'center',
-  },
-  title:   { fontFamily: Fonts.lexend.extraBold, fontSize: 22, flex: 1, letterSpacing: -0.5 },
-  balPill: {
-    backgroundColor: Colors.goldDim, borderRadius: Radius.full,
-    paddingHorizontal: 12, paddingVertical: 6,
-  },
-  balPillText: { fontFamily: Fonts.lexend.bold, fontSize: 11, color: Colors.gold },
-
-  scroll:    { paddingHorizontal: 20, paddingBottom: 48 },
-  fieldWrap: { marginBottom: 22 },
-  label:     { fontFamily: Fonts.lexend.bold, fontSize: 10, letterSpacing: 1.2, marginBottom: 8 },
-
-  toggle: { flexDirection: 'row', borderRadius: 14, padding: 4, marginBottom: 24 },
-  toggleBtn: { flex: 1, paddingVertical: 10, borderRadius: 11, alignItems: 'center' },
-  toggleBtnActive: { backgroundColor: Colors.gold },
-  toggleBtnText: { fontFamily: Fonts.lexend.bold, fontSize: 13 },
-
-  discoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  discoCard: { width: '48%', padding: 14, borderRadius: 16, minHeight: 58 },
-  discoLabel: { fontFamily: Fonts.lexend.extraBold, fontSize: 13 },
-  discoSub:   { fontFamily: Fonts.lexend.regular, fontSize: 10.5, marginTop: 3 },
-
-  input: {
-    borderRadius: Radius.md, paddingHorizontal: 16, paddingVertical: 16,
-    fontFamily: Fonts.lexend.regular, fontSize: 14,
-  },
-  customInput: { marginTop: 12 },
-
-  presetGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 0 },
-  presetCard: { width: '18%', paddingVertical: 14, borderRadius: 14, alignItems: 'center' },
-  presetText: { fontFamily: Fonts.lexend.extraBold, fontSize: 12 },
-
-  balNote: { fontFamily: Fonts.lexend.semiBold, fontSize: 11.5, marginBottom: 14 },
-
-  btn: {
-    backgroundColor: Colors.gold, borderRadius: Radius.full,
-    paddingVertical: 18, alignItems: 'center', ...Shadow.gold,
-  },
-  btnText: { fontFamily: Fonts.lexend.extraBold, fontSize: 15, color: '#000', letterSpacing: 0.3 },
-});
