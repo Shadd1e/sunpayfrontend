@@ -1,0 +1,109 @@
+{
+  "expo": {
+    "name": "SunPay",
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "slug": "sunpay",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "scheme": "sunpay",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#070709"
+        }
+      ],
+      "expo-font",
+      "expo-camera",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#F5A623"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow SunPay to save QR codes to your camera roll.",
+          "savePhotosPermission": "Allow SunPay to save QR codes to your camera roll."
+        }
+      ],
+      "expo-secure-store",
+      "expo-observe"
+    ],
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#070709"
+      },
+      "package": "com.sunjade.sunpay",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "sunpay",
+              "host": "reset-password"
+            },
+            {
+              "scheme": "sunpay",
+              "host": "auth"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ],
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO"
+      ]
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.sunjade.sunpay",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "SunPay uses Face ID to sign you in securely.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "extra": {
+      "router": {
+        "platforms": [
+          "ios",
+          "android"
+        ]
+      },
+      "eas": {
+        "projectId": "583f8cd7-8832-4f38-873e-a423310f696d"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "sdkVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/583f8cd7-8832-4f38-873e-a423310f696d"
+    }
+  }
+}
