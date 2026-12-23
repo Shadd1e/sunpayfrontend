@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
+import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Fonts, Radius, Shadow, formatNaira } from '../constants/theme';
 import { useTheme } from '../hooks/useTheme';
@@ -13,35 +14,26 @@ import { parseCheckoutReturn, WEB_URL, type CheckoutOutcome } from '../lib/check
 import Icon from '../components/Icon';
 import { fmtFull } from '../components/ReceiptModal';
 import { hapticConfirm, hapticSuccess, hapticError } from '../lib/haptics';
+import { useSecurityGate } from '../components/SecurityGate';
 
 const AMOUNTS = ['₦1,000', '₦5,000', '₦10,000', '₦20,000', '₦50,000', '₦100,000'];
 
 // Shown once, the first time a user tops up, as an optional extra
 // security layer on the account (alongside NIN/BVN in Tier 2).
-const SECURITY_QUESTIONS = [
-  "What was your first pet's name?",
-  'What city were you born in?',
-  "What is your mother's maiden name?",
-  'What was the name of your first school?',
-  'What is your favorite food?',
-];
-
-// NOTE: crypto is deliberately NOT offered here. Crypto is only available as a
-// payment method on utility bills (see BillPaymentPicker in services/_shared.tsx).
-// SunCredits funding is card/bank (Flutterwave) only.
-
 // ─── How the screen moves ────────────────────────────────────────────────────
-//  form → checkout (Flutterwave, shown inside the app) → confirming → success
+//  form → hosted checkout or deposit instructions → confirming → success
 //                                   ↘ failed        ↘ pending (still waiting)
-type Phase = 'form' | 'checkout' | 'confirming' | 'success' | 'failed' | 'pending';
+type Phase = 'form' | 'checkout' | 'deposit' | 'confirming' | 'success' | 'failed' | 'pending';
 type Outcome = CheckoutOutcome;
 type PendingKind = 'closed' | 'timeout' | 'neterror' | 'loaderror' | 'restored';
 type Receipt = { amount: number; reference: string | null; balance: number | null; createdAt: string };
+type FundingMethod = 'bank' | 'crypto';
+type CryptoDeposit = { address: string; cryptoAmount?: string | number; currency: string; expiresAt?: string };
 
 const POLL_MS = 3000;
 const POLL_MAX_MS = 8000;              // polling slows down gradually up to this
 const MAX_POLL_ERRORS = 5;             // consecutive failed status checks before we stop and say so
-const CONFIRM_AFTER_RETURN_MS = 90_000; // Flutterwave told us it succeeded: wait for the webhook
+const CONFIRM_AFTER_RETURN_MS = 90_000; // Provider returned success: wait for the webhook
 const RECHECK_MS = 45_000;              // user pressed "Check again"
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -57,14 +49,19 @@ export default function TopUpScreen() {
   const [isTyping, setIsTyping]           = useState(false);
   const [starting, setStarting]           = useState(false);
   const [checkoutUrl, setCheckoutUrl]     = useState<string | null>(null);
+  const [fundingMethod, setFundingMethod] = useState<FundingMethod>('bank');
+  const [cryptoDeposit, setCryptoDeposit] = useState<CryptoDeposit | null>(null);
+  const [addressCopied, setAddressCopied] = useState(false);
   const [receipt, setReceipt]             = useState<Receipt | null>(null);
   const [failMsg, setFailMsg]             = useState('');
   const [pendingKind, setPendingKind]     = useState<PendingKind>('timeout');
 
   // ─── First-topup security question ───────────────────
+  const securityGate = useSecurityGate();
   const [securityQuestionSet, setSecurityQuestionSet] = useState<boolean | null>(null); // null = unknown
   const [showSecurityModal, setShowSecurityModal]     = useState(false);
-  const [selectedQuestion, setSelectedQuestion]       = useState(SECURITY_QUESTIONS[0]);
+  const [selectedQuestion, setSelectedQuestion]       = useState<number | null>(null);
+  const [securityQuestions, setSecurityQuestions]     = useState<{ id: number; question: string }[]>([]);
   const [securityAnswer, setSecurityAnswer]           = useState('');
   const [savingSecurity, setSavingSecurity]           = useState(false);
 
@@ -88,6 +85,12 @@ export default function TopUpScreen() {
       Animated.spring(slideAnim, { toValue: 0, tension: 40, friction: 8, useNativeDriver: true }),
     ]).start();
 
+    security.getSecurityQuestions()
+      .then(list => {
+        setSecurityQuestions(list);
+        setSelectedQuestion(list[0]?.id ?? null);
+      })
+      .catch(() => {});
     security.hasSecurityQuestion()
       .then(setSecurityQuestionSet)
       .catch(() => setSecurityQuestionSet(null)); // can't tell → don't interrupt the payment
@@ -222,16 +225,36 @@ export default function TopUpScreen() {
       baselineCreated.current = created;
       amountRef.current = numericAmount;
 
-      const res = await topup.start(numericAmount);
-      if (!res.link) {
-        hapticError();
-        Alert.alert('Could not start payment', res.error ?? 'Please try again.');
-        return;
+      if (fundingMethod === 'crypto') {
+        const res = await topup.startCrypto(numericAmount);
+        if (!res.payment_url && !res.address) {
+          hapticError();
+          Alert.alert('Could not start crypto payment', res.error ?? 'Please try again.');
+          return;
+        }
+        await topup.savePending({ amount: numericAmount, baselineCreated: created });
+        returnedRef.current = false;
+        if (res.payment_url) {
+          setCheckoutUrl(res.payment_url);
+          setPhase('checkout');
+        } else if (res.address) {
+          setCryptoDeposit({ address: res.address, cryptoAmount: res.crypto_amount, currency: res.currency ?? 'USDT', expiresAt: res.expires_at });
+          setAddressCopied(false);
+          setPhase('deposit');
+        }
+      } else {
+        const res = await securityGate.run(answer => topup.start(numericAmount, answer));
+        if (!res) return; // cancelled at the security prompt
+        if (!res.link) {
+          hapticError();
+          Alert.alert('Could not start payment', res.error ?? 'Please try again.');
+          return;
+        }
+        await topup.savePending({ amount: numericAmount, baselineCreated: created });
+        returnedRef.current = false;
+        setCheckoutUrl(res.link);
+        setPhase('checkout');
       }
-      await topup.savePending({ amount: numericAmount, baselineCreated: created });
-      returnedRef.current = false;
-      setCheckoutUrl(res.link);
-      setPhase('checkout');
     } finally {
       startingRef.current = false;
       setStarting(false);
@@ -242,7 +265,7 @@ export default function TopUpScreen() {
   // to set an optional security question before the payment proceeds.
   const handlePay = () => {
     if (!isAmountValid) return;
-    if (securityQuestionSet === false) {
+    if (securityQuestionSet === false && securityQuestions.length > 0) {
       setShowSecurityModal(true);
       return;
     }
@@ -250,7 +273,7 @@ export default function TopUpScreen() {
   };
 
   const handleSaveSecurityQuestion = async () => {
-    if (!securityAnswer.trim()) {
+    if (selectedQuestion === null || !securityAnswer.trim()) {
       Alert.alert('Answer required', 'Please provide an answer to your chosen question.');
       return;
     }
@@ -274,7 +297,7 @@ export default function TopUpScreen() {
     startPayment();
   };
 
-  // ─── Checkout (Flutterwave inside the app) ───────────
+  // ─── Hosted checkout (Flutterwave or Breet) ───────────
   const onCheckoutReturn = (outcome: Outcome) => {
     if (returnedRef.current) return;
     returnedRef.current = true;
@@ -290,7 +313,7 @@ export default function TopUpScreen() {
     }
   };
 
-  // Every navigation inside checkout passes through here. The return page is
+  // Every navigation inside hosted checkout passes through here. The return page is
   // handled in-app and web pages stay in the WebView. Links to other apps (for
   // example a bank app) are handed to the phone only when they come from the
   // checkout page itself, and never for SunPay's own sunpay:// links.
@@ -320,7 +343,7 @@ export default function TopUpScreen() {
   const leaveCheckout = () => {
     Alert.alert(
       'Leave checkout?',
-      'If you have already paid, your SunCredits will still be added automatically.',
+      'If you have already paid, your wallet balance will still update automatically after confirmation.',
       [
         { text: 'Stay', style: 'cancel' },
         {
@@ -340,6 +363,7 @@ export default function TopUpScreen() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (phase === 'checkout') { leaveCheckout(); return true; }
+      if (phase === 'deposit') { setPendingKind('closed'); setPhase('pending'); return true; }
       if (phase === 'confirming') return true;
       return false;
     });
@@ -373,7 +397,8 @@ export default function TopUpScreen() {
   const naira = (n: number) => `₦${formatNaira(n, { kobo: false })}`;
 
   const headerTitle =
-    phase === 'checkout'   ? 'Secure payment'
+    phase === 'checkout'   ? (fundingMethod === 'crypto' ? 'Crypto payment' : 'Secure payment')
+    : phase === 'deposit'    ? 'Send crypto'
     : phase === 'confirming' ? 'Confirming payment'
     : phase === 'success'    ? 'Payment received'
     : phase === 'failed'     ? 'Payment failed'
@@ -443,6 +468,33 @@ export default function TopUpScreen() {
         })}
       </View>
 
+      <View style={{ marginTop: 24, marginBottom: 4 }}>
+        <Text style={{ color: colors.text, fontFamily: Fonts.lexend.bold, fontSize: 13 }}>Pay with</Text>
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+          {([
+            { key: 'bank' as const, label: 'Bank / Card', icon: 'credit-card' as const },
+            { key: 'crypto' as const, label: 'Crypto · Breet', icon: 'bitcoin' as const },
+          ]).map(option => {
+            const active = fundingMethod === option.key;
+            return (
+              <TouchableOpacity
+                key={option.key}
+                onPress={() => setFundingMethod(option.key)}
+                activeOpacity={0.8}
+                style={{ flex: 1, minHeight: 54, borderRadius: 15, borderWidth: 1, borderColor: active ? Colors.gold : colors.border, backgroundColor: active ? Colors.goldDim : colors.card, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+              >
+                <Icon name={option.icon} size={16} color={active ? Colors.gold : colors.text2} />
+                <Text style={{ color: active ? Colors.gold : colors.text2, fontFamily: Fonts.lexend.semiBold, fontSize: 11, flexShrink: 1 }}>{option.label}</Text>
+                {active ? <Icon name="check" size={14} color={Colors.gold} /> : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={[s.amountSub, { color: colors.text2, marginTop: 9, textAlign: 'left' }]}>
+          {fundingMethod === 'crypto' ? 'Pay with USDT through Breet. Breet minimum payment and network requirements apply.' : 'Continue to secure bank or card checkout.'}
+        </Text>
+      </View>
+
       <TouchableOpacity
         style={[s.btn, { opacity: (!isAmountValid || starting) ? 0.5 : 1 }]}
         onPress={handlePay}
@@ -458,10 +510,10 @@ export default function TopUpScreen() {
       </TouchableOpacity>
 
       <Text style={[s.disclaimer, { color: colors.text2 }]}>
-        Payment opens inside SunPay. Your balance updates as soon as it is confirmed.
+        {fundingMethod === 'crypto' ? 'Breet will show the crypto amount and payment instructions. Your balance updates after the payment is confirmed.' : 'Payment opens inside SunPay. Your balance updates as soon as it is confirmed.'}
       </Text>
       <Text style={[s.disclaimer, { color: colors.text3, marginTop: 4 }]}>
-        SunCredits are valid only at Sun Jade Nigeria Limited locations
+        SunCredits can be used for eligible SunPay payments and supported Sun Jade services. Available options are shown at checkout.
       </Text>
     </ScrollView>
   );
@@ -472,9 +524,9 @@ export default function TopUpScreen() {
         <View style={s.purchaseIcon}><Icon name="lock" size={16} color={Colors.gold} /></View>
         <View style={{ flex: 1 }}>
           <Text style={[s.purchaseTitle, { color: colors.text }]}>
-            Adding {naira(amountRef.current)} to SunCredits
+            Adding {naira(amountRef.current)} to your SunPay balance
           </Text>
-          <Text style={[s.purchaseSub, { color: colors.text3 }]}>Secure payment by Flutterwave</Text>
+          <Text style={[s.purchaseSub, { color: colors.text3 }]}>{fundingMethod === 'crypto' ? 'Secure crypto payment by Breet' : 'Secure payment by Flutterwave'}</Text>
         </View>
       </View>
 
@@ -517,6 +569,34 @@ export default function TopUpScreen() {
     </Animated.View>
   );
 
+  const renderDeposit = () => (
+    <ScrollView contentContainerStyle={[s.resScroll, { paddingBottom: insets.bottom + 24 }]} showsVerticalScrollIndicator={false}>
+      {resultIcon('info', Colors.gold, Colors.goldDim)}
+      <Text style={[s.resTitle, { color: colors.text }]}>Send {cryptoDeposit?.currency ?? 'USDT'}</Text>
+      <Text style={[s.resSub, { color: colors.text2 }]}>Use the exact amount and address below. Your wallet is credited only after Breet confirms the transfer.</Text>
+      {cryptoDeposit?.cryptoAmount != null ? (
+        <View style={[s.receipt, { backgroundColor: colors.card, borderColor: colors.border, marginTop: 18 }]}>
+          <Text style={[s.receiptLabel, { color: colors.text2 }]}>Amount to send</Text>
+          <Text style={[s.receiptValue, { color: colors.text, fontSize: 18, marginTop: 6 }]}>{String(cryptoDeposit.cryptoAmount)} {cryptoDeposit.currency}</Text>
+        </View>
+      ) : null}
+      <View style={[s.receipt, { backgroundColor: colors.card, borderColor: colors.border, marginTop: 12 }]}>
+        <Text style={[s.receiptLabel, { color: colors.text2 }]}>Deposit address</Text>
+        <Text selectable style={[s.receiptValue, { color: colors.text, marginTop: 8 }]}>{cryptoDeposit?.address}</Text>
+        <TouchableOpacity style={s.btnGhost} onPress={async () => { if (cryptoDeposit?.address) { await Clipboard.setStringAsync(cryptoDeposit.address); setAddressCopied(true); } }}>
+          <Text style={[s.btnGhostText, { color: Colors.gold }]}>{addressCopied ? 'Address copied' : 'Copy address'}</Text>
+        </TouchableOpacity>
+      </View>
+      {cryptoDeposit?.expiresAt ? <Text style={[s.disclaimer, { color: colors.text3, marginTop: 12 }]}>Payment instructions expire: {new Date(cryptoDeposit.expiresAt).toLocaleString()}</Text> : null}
+      <TouchableOpacity style={s.btn} onPress={() => { returnedRef.current = true; runConfirm(RECHECK_MS); }} activeOpacity={0.85}>
+        <Text style={s.btnText}>I've sent the crypto · Check payment</Text>
+      </TouchableOpacity>
+      <TouchableOpacity style={s.btnGhost} onPress={() => { setPendingKind('closed'); setPhase('pending'); }} activeOpacity={0.7}>
+        <Text style={[s.btnGhostText, { color: colors.text2 }]}>I'll do this later</Text>
+      </TouchableOpacity>
+    </ScrollView>
+  );
+
   const renderSuccess = () => {
     const r = receipt;
     const rows: { label: string; value: string }[] = r ? [
@@ -530,7 +610,7 @@ export default function TopUpScreen() {
       <ScrollView contentContainerStyle={[s.resScroll, { paddingBottom: insets.bottom + 24 }]} showsVerticalScrollIndicator={false}>
         {resultIcon('check', Colors.green, Colors.greenDim)}
         <Text style={[s.resTitle, { color: colors.text }]}>{r ? `${naira(r.amount)} added` : 'Payment received'}</Text>
-        <Text style={[s.resSub, { color: colors.text2 }]}>Your SunCredits are ready to use.</Text>
+        <Text style={[s.resSub, { color: colors.text2 }]}>Your SunPay balance is ready to use.</Text>
 
         <View style={[s.receipt, { backgroundColor: colors.card, borderColor: colors.border }]}>
           {rows.map((row, i) => (
@@ -572,11 +652,11 @@ export default function TopUpScreen() {
     restored:  'Earlier top-up',
   };
   const pendingText: Record<PendingKind, string> = {
-    closed:    'No payment has been confirmed yet. If you already paid, your SunCredits will appear automatically within a few minutes.',
-    timeout:   "We haven't received confirmation yet. This can take a few minutes. If you were charged, your SunCredits will be added automatically and show in Activity.",
-    neterror:  "We couldn't check your payment because of a network problem. If you were charged, your SunCredits will be added automatically. Check your connection and tap Check again.",
-    loaderror: 'The payment page stopped loading. If you were charged, your SunCredits will be added automatically and show in Activity.',
-    restored:  "You have a top-up from earlier that hasn't been confirmed yet. If you paid, your SunCredits will appear automatically.",
+    closed:    'No payment has been confirmed yet. If you already paid, your wallet balance will update automatically once the provider confirms it.',
+    timeout:   "We haven't received confirmation yet. This can take a few minutes. If your payment is confirmed, your wallet balance will update and appear in Activity.",
+    neterror:  "We couldn't check your payment because of a network problem. If your payment is confirmed, your wallet balance will update automatically. Check your connection and tap Check again.",
+    loaderror: 'The payment page stopped loading. If your payment is confirmed, your wallet balance will update automatically and show in Activity.',
+    restored:  "You have a top-up from earlier that hasn't been confirmed yet. If you paid, your wallet balance will update automatically once confirmed.",
   };
 
   const startNewTopup = () => {
@@ -616,7 +696,7 @@ export default function TopUpScreen() {
         {showClose ? (
           <TouchableOpacity
             style={s.closeBtn}
-            onPress={() => (phase === 'checkout' ? leaveCheckout() : router.back())}
+            onPress={() => (phase === 'checkout' ? leaveCheckout() : phase === 'deposit' ? (setPendingKind('closed'), setPhase('pending')) : router.back())}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel="Close"
@@ -628,10 +708,13 @@ export default function TopUpScreen() {
 
       {phase === 'form'       && renderForm()}
       {phase === 'checkout'   && renderCheckout()}
+      {phase === 'deposit'    && renderDeposit()}
       {phase === 'confirming' && renderConfirming()}
       {phase === 'success'    && renderSuccess()}
       {phase === 'failed'     && renderFailed()}
       {phase === 'pending'    && renderPending()}
+
+      {securityGate.prompt}
 
       {/* First-topup security question (optional Tier 2 add-on layer) */}
       <Modal
@@ -650,21 +733,21 @@ export default function TopUpScreen() {
             </Text>
 
             <View style={s.secQuestionList}>
-              {SECURITY_QUESTIONS.map(q => (
+              {securityQuestions.map(q => (
                 <TouchableOpacity
-                  key={q}
+                  key={q.id}
                   style={[
                     s.secQuestionRow,
                     { borderColor: colors.border, backgroundColor: colors.bg3 },
-                    selectedQuestion === q && { borderColor: Colors.gold, backgroundColor: Colors.goldDim },
+                    selectedQuestion === q.id && { borderColor: Colors.gold, backgroundColor: Colors.goldDim },
                   ]}
-                  onPress={() => setSelectedQuestion(q)}
+                  onPress={() => setSelectedQuestion(q.id)}
                   activeOpacity={0.8}
                 >
-                  <View style={[s.secRadio, { borderColor: selectedQuestion === q ? Colors.gold : colors.text3 }]}>
-                    {selectedQuestion === q ? <View style={s.secRadioDot} /> : null}
+                  <View style={[s.secRadio, { borderColor: selectedQuestion === q.id ? Colors.gold : colors.text3 }]}>
+                    {selectedQuestion === q.id ? <View style={s.secRadioDot} /> : null}
                   </View>
-                  <Text style={[s.secQuestionText, { color: colors.text }]}>{q}</Text>
+                  <Text style={[s.secQuestionText, { color: colors.text }]}>{q.question}</Text>
                 </TouchableOpacity>
               ))}
             </View>

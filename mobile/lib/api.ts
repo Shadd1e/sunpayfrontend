@@ -39,12 +39,25 @@ async function getToken(): Promise<string> {
 }
 
 // ─── Helper: call an edge function ───────────────────
+export class FunctionRequestError extends Error {
+  status?: number;
+  outcomeUnknown: boolean;
+  code?: string;
+  question?: string;
+  constructor(message: string, options: { status?: number; outcomeUnknown?: boolean } = {}) {
+    super(message);
+    this.name = 'FunctionRequestError';
+    this.status = options.status;
+    this.outcomeUnknown = options.outcomeUnknown ?? false;
+  }
+}
+
 async function callFunction(
   name: string,
-  options: { method?: string; body?: object; params?: Record<string, string> } = {}
+  options: { method?: string; body?: object; params?: Record<string, string>; timeoutMs?: number; outcomeUnknownOnNetwork?: boolean; idempotencyKey?: string } = {}
 ) {
-  const token  = await getToken();
-  const { method = 'POST', body, params } = options;
+  const token = await getToken();
+  const { method = 'POST', body, params, timeoutMs = 20000, outcomeUnknownOnNetwork = false, idempotencyKey } = options;
 
   let url = `${SUPABASE_URL}/functions/v1/${name}`;
   if (params) {
@@ -52,18 +65,45 @@ async function callFunction(
     url += `?${qs}`;
   }
 
-  const res = await fetch(url, {
-    method,
-    headers: {
-      'Content-Type':  'application/json',
-      'Authorization': `Bearer ${token}`,
-      'apikey':        SUPABASE_ANON_KEY,
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'apikey': SUPABASE_ANON_KEY,
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
 
-  const json = await res.json();
-  return json;
+    const raw = await res.text();
+    let json: any = null;
+    if (raw) {
+      try { json = JSON.parse(raw); }
+      catch { throw new FunctionRequestError('The server returned an unreadable response.', { status: res.status, outcomeUnknown: outcomeUnknownOnNetwork && res.status >= 500 }); }
+    }
+    if (!res.ok) {
+      const message = json?.error ?? json?.message ?? `Request failed (${res.status}).`;
+      const failure = new FunctionRequestError(String(message), { status: res.status, outcomeUnknown: outcomeUnknownOnNetwork && res.status >= 500 });
+      failure.code = json?.code;
+      failure.question = json?.question;
+      throw failure;
+    }
+    return json ?? {};
+  } catch (error: any) {
+    if (error instanceof FunctionRequestError) throw error;
+    const timedOut = error?.name === 'AbortError';
+    throw new FunctionRequestError(
+      timedOut ? 'The request timed out.' : 'A network error interrupted the request.',
+      { outcomeUnknown: outcomeUnknownOnNetwork }
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // ═══════════════════════════════════════════════════════
@@ -122,7 +162,7 @@ export const profile = {
 
   async update(updates: {
     full_name?:    string;
-    phone?:        string;
+    phone?:        string | null;
     avatar_url?:   string;
     push_token?:   string;
     bank_name?:    string;
@@ -480,31 +520,40 @@ export const security = {
   // they top up (see topup.tsx), not required for Tier 2 completion.
   // Schema: profiles (security_question text, security_answer text,
   //   security_question_set bool)
+  // Answers are hashed and stored by the database, never in profiles.
   async hasSecurityQuestion(): Promise<boolean> {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return false;
-    const { data } = await supabase
-      .from('profiles')
-      .select('security_question_set')
-      .eq('id', user.id)
-      .single();
-    return !!data?.security_question_set;
+    if (!user) throw new Error('Not authenticated');
+    const { data, error } = await supabase
+      .from('user_security_answers')
+      .select('question_id')
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return !!data;
   },
 
-  async setSecurityQuestion(question: string, answer: string) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Not authenticated');
-    return supabase
-      .from('profiles')
-      .update({
-        security_question: question,
-        // NOTE: stored client-side as normalized plain text for now.
-        // Before shipping this to production, move the comparison/hash
-        // into an edge function so raw answers never sit in the table.
-        security_answer: answer.trim().toLowerCase(),
-        security_question_set: true,
-      })
-      .eq('id', user.id);
+  async getSecurityQuestions(): Promise<{ id: number; question: string }[]> {
+    const { data, error } = await supabase
+      .from('security_questions')
+      .select('id, question')
+      .eq('active', true)
+      .order('id');
+    if (error) throw new Error(error.message);
+    return data ?? [];
+  },
+
+  async setSecurityQuestion(questionId: number, answer: string) {
+    const { data, error } = await supabase.rpc('set_security_answer', {
+      p_question_id: questionId,
+      p_answer: answer,
+    });
+    if (error) throw new Error(error.message);
+    if (!data?.ok) {
+      throw new Error(data?.code === 'answer_too_short'
+        ? 'Your answer must be at least 2 characters.'
+        : 'Your security question could not be saved. Please try again.');
+    }
   },
 };
 
@@ -577,8 +626,8 @@ export const bills = {
     return callFunction('bill-quote', { body: payload });
   },
 
-  async payWithSunCredits(order_ref: string) {
-    return callFunction('bill-pay-suncredits', { body: { order_ref } });
+  async payWithSunCredits(order_ref: string, securityAnswer?: string) {
+    return callFunction('bill-pay-suncredits', { body: { order_ref, security_answer: securityAnswer } });
   },
 
   async initiateFlutterwave(order_ref: string) {
@@ -632,11 +681,24 @@ async function pendingTopupKey(): Promise<string | null> {
 export const topup = {
   // Asks the server for a Flutterwave checkout link. The screen shows that
   // link inside the app (WebView); the wallet is credited by the webhook.
-  async start(amountNgn: number): Promise<{ link?: string; error?: string }> {
+  async start(amountNgn: number, securityAnswer?: string): Promise<{ link?: string; error?: string }> {
     try {
-      const json = await callFunction('initiate-topup', { body: { amount: amountNgn } });
+      const json = await callFunction('initiate-topup', { body: { amount: amountNgn, security_answer: securityAnswer } });
       if (json?.link) return { link: json.link };
       return { error: json?.error ?? 'Could not start the payment. Please try again.' };
+    } catch (e: any) {
+      // Let the screen's security prompt handle these.
+      if (['security_setup_required', 'security_answer_required', 'security_answer_incorrect'].includes(e?.code)) throw e;
+      return { error: e?.message ?? 'Network problem. Check your connection and try again.' };
+    }
+  },
+
+  // Breet crypto top-up. The wallet is credited only by the verified Breet webhook.
+  async startCrypto(amountNgn: number): Promise<{ payment_url?: string; address?: string; crypto_amount?: string | number; currency?: string; expires_at?: string; reference?: string; error?: string }> {
+    try {
+      const json = await callFunction('breet-topup', { body: { amount_ngn: amountNgn, currency: 'USDT' } });
+      if (json?.payment_url || json?.address) return json;
+      return { error: json?.error ?? 'Could not start the crypto payment. Please try again.' };
     } catch (e: any) {
       return { error: e?.message ?? 'Network problem. Check your connection and try again.' };
     }
@@ -724,10 +786,13 @@ export const transfer = {
     return callFunction('lookup-user', { method: 'GET', params: { id: sunpayId } });
   },
 
-  async send(payload: { recipient_id: string; amount: number; note?: string }) {
+  async send(payload: { recipient_id: string; amount: number; note?: string }, idempotencyKey: string) {
     // Edge Function expects the recipient's public SunPay ID, not a UUID.
     return callFunction('transfer', {
       body: { recipient_sunpay_id: payload.recipient_id, amount: payload.amount, note: payload.note },
+      timeoutMs: 25000,
+      outcomeUnknownOnNetwork: true,
+      idempotencyKey,
     });
   },
 };
@@ -758,7 +823,7 @@ export async function getTodaySpend(): Promise<number> {
 export async function registerUser(payload: {
   name:     string;
   email:    string;
-  phone:    string;
+  phone?:   string;
   password: string;
   role:     string;
 }) {
@@ -766,11 +831,14 @@ export async function registerUser(payload: {
   const { data, error } = await supabase.auth.signUp({
     email:    payload.email,
     password: payload.password,
-    options:  { data: { full_name: payload.name, phone: payload.phone, role: payload.role } },
+    options:  { data: { full_name: payload.name, ...(payload.phone ? { phone: payload.phone } : {}), role: payload.role } },
   });
   if (error) {
     await emitObservabilityEvent('registration_failed', { email: payload.email, role: payload.role });
     throw new Error(error.message);
+  }
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    throw new Error('An account with this email already exists. Sign in or request a new verification email.');
   }
   await emitObservabilityEvent('registration_created', { email: payload.email, role: payload.role, user_id: data.user?.id });
 }

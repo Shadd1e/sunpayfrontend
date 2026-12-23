@@ -104,7 +104,8 @@ export default function SettingsScreen() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
-      await supabase.from('profiles').update({ daily_limit: num > 0 ? num : null }).eq('id', user.id);
+      const { error } = await supabase.from('profiles').update({ daily_limit: num > 0 ? num : null }).eq('id', user.id);
+      if (error) throw error;
       await refreshRole();
       setLimitModal(false);
     } catch (e: any) {

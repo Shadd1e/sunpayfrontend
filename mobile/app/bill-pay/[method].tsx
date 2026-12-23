@@ -7,6 +7,7 @@ import { Colors, Fonts, Radius } from '../../constants/theme';
 import { useTheme } from '../../hooks/useTheme';
 import Icon from '../../components/Icon';
 import SunPaySecureSheet from '../../components/SunPaySecureSheet';
+import { useSecurityGate } from '../../components/SecurityGate';
 import { bills } from '../../lib/api';
 import { hapticConfirm, hapticError, hapticSuccess } from '../../lib/haptics';
 import { parseCheckoutReturn, WEB_URL, type CheckoutOutcome } from '../../lib/checkout';
@@ -29,6 +30,7 @@ export default function BillPaymentScreen() {
   const [quote, setQuote] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [paying, setPaying] = useState(false);
+  const securityGate = useSecurityGate();
   const [secureVisible, setSecureVisible] = useState(false);
   const [secureMethod, setSecureMethod] = useState<Method>('suncredits');
   const [error, setError] = useState('');
@@ -42,6 +44,18 @@ export default function BillPaymentScreen() {
 
   useEffect(() => {
     let active = true;
+
+    // Breet is deliberately isolated from the rest of SunPay for this build.
+    // Do not request a bill quote or call any crypto Edge Function while the
+    // crypto provider is unavailable. Wallet, bank/card and other app flows
+    // continue to work independently.
+    if (method === 'crypto') {
+      setLoading(false);
+      setQuote(null);
+      setError('Crypto payments are temporarily unavailable. We are experiencing downtime with our crypto payment provider. Please try again later. Your other SunPay services remain available.');
+      return () => { active = false; };
+    }
+
     (async () => {
       setLoading(true); setError('');
       try {
@@ -70,7 +84,8 @@ export default function BillPaymentScreen() {
     if (!quote?.order_ref) return;
     setPaying(true); setError('');
     try {
-      const result = await bills.payWithSunCredits(quote.order_ref);
+      const result = await securityGate.run(answer => bills.payWithSunCredits(quote.order_ref, answer));
+      if (!result) return; // cancelled at the security prompt
       if (result?.error) throw new Error(result.error);
       hapticSuccess();
       Alert.alert(
@@ -272,6 +287,8 @@ export default function BillPaymentScreen() {
           </>
         )}
       </ScrollView>
+
+      {securityGate.prompt}
 
       <SunPaySecureSheet
         visible={secureVisible}
